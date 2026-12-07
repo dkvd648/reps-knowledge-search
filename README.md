@@ -180,7 +180,9 @@ Copy `.env.example` to `.env`. Never commit secrets.
 
 - Build: Docker build from `backend/Dockerfile`
 - Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT` (the image command)
-- Health check path: `/health`
+- Health check path: `/health` (not under `/api/`, so it is not rate limited)
+- Client IP: the last `X-Forwarded-For` entry. Render appends the connecting client there. Earlier entries are ignored because the caller can set them. The process does not use `uvicorn --proxy-headers --forwarded-allow-ips='*'`, which would trust a `Forwarded` header from any peer.
+- Rate limit: a sliding window in Postgres table `rate_buckets` (current minute plus the overlapping part of the previous minute). 60 requests per minute per IP on `/api/`, and 20 per minute per IP plus `user_id` on `/api/search`. Over the limit returns 429 with `Retry-After`.
 
 Set on the service: `GEMINI_API_KEY`, `TYPESAFE_API_KEY`, `COHERE_API_KEY`, `DATABASE_URL` (Supabase, with `sslmode=require`), `QDRANT_URL`, `QDRANT_API_KEY`, and `CORS_ORIGINS` (the Vercel origin). The dataset is copied into the image at `/data`.
 
@@ -200,7 +202,7 @@ Project root: `frontend`. Framework: Vite.
 - Output directory: `dist`
 - Environment: `VITE_API_URL` = the Render origin, no trailing path
 
-`vercel.json` rewrites SPA routes to `index.html`.
+`vercel.json` rewrites SPA routes to `index.html` and sets the same transport headers as the API, plus a content security policy. `connect-src` allows this origin and `https://reps-search-api.onrender.com`. Fonts load from Google Fonts. Images load from this origin.
 
 ## Run locally
 
