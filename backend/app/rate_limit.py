@@ -1,17 +1,21 @@
 """Sliding-window rate limit stored in Postgres minute buckets.
 
-Render's proxy appends the connecting client address as the last
-X-Forwarded-For value. Earlier values are whatever the caller sent, so only
-the last entry is trusted. uvicorn is not started with
---proxy-headers --forwarded-allow-ips='*' because that would trust a
-Forwarded header from any peer, not only Render.
+Client identity, in order:
+1. CF-Connecting-IP. Cloudflare sets this and discards any client-supplied copy,
+   so it is the visitor address when the request came through Cloudflare.
+2. The first X-Forwarded-For entry. That is the original client. Later entries
+   on Render are rotating Cloudflare or Render proxy addresses, so they are not
+   used as the bucket key.
+3. The socket peer (request.client) when neither header is present.
 
 The window is the current minute plus the part of the previous minute that
 is still inside the last 60 seconds. Each check upserts the current minute
 so the counter survives restarts and is shared by every instance.
 """
 
+import hashlib
 import json
+import logging
 import math
 from datetime import datetime, timezone
 
@@ -23,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models import RateBucket
 
+log = logging.getLogger(__name__)
 WINDOW_SECONDS = 60
 
 
@@ -36,16 +41,24 @@ def _strip(value: str) -> str:
     return value[start:end]
 
 
-def client_ip(forwarded_for: str | None, peer: str | None) -> str:
-    """Last X-Forwarded-For entry, which Render appends. Otherwise the socket peer."""
+def client_ip(connecting_ip: str | None, forwarded_for: str | None, peer: str | None) -> str:
+    """CF-Connecting-IP, else the first X-Forwarded-For hop, else the socket peer."""
+    direct = _strip(connecting_ip or "")
+    if direct:
+        return direct
     if forwarded_for:
         parts = [_strip(part) for part in forwarded_for.split(",")]
         parts = [part for part in parts if part]
         if parts:
-            return parts[-1]
+            return parts[0]
     if peer:
         return peer
     return "local"
+
+
+def key_hash(value: str) -> str:
+    """Stable hash so debug logs can be compared without storing the address."""
+    return hashlib.sha256(value.encode()).hexdigest()
 
 
 def minute_bucket(now: datetime) -> tuple[int, int]:
@@ -136,8 +149,9 @@ async def rejection(request: Request, *, ip_limit: int, search_limit: int) -> JS
     if not path.startswith("/api/"):
         return None
     peer = request.client.host if request.client else None
-    ip = client_ip(request.headers.get("x-forwarded-for"), peer)
+    ip = client_ip(request.headers.get("cf-connecting-ip"), request.headers.get("x-forwarded-for"), peer)
     user_id = user_id_from_body(await request.body()) if path == "/api/search" else ""
+    log.debug("rate limiter identity %s", key_hash(ip))
     store = getattr(request.app.state, "rate_store", None)
     if store is None:
         from app.db import get_session_factory

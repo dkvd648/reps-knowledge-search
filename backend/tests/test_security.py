@@ -12,11 +12,12 @@ from app.rate_limit import MemoryBucketStore, client_ip, rejection, retry_after_
 from app.security import SECURITY_HEADERS, SecurityHeadersMiddleware
 
 
-def test_client_ip_uses_the_last_forwarded_entry():
-    assert client_ip("1.1.1.1, 203.0.113.8", "10.0.0.1") == "203.0.113.8"
-    assert client_ip("  198.51.100.4  ", "10.0.0.1") == "198.51.100.4"
-    assert client_ip(None, "10.0.0.8") == "10.0.0.8"
-    assert client_ip("", "10.0.0.8") == "10.0.0.8"
+def test_client_ip_prefers_cloudflare_then_the_first_forwarded_hop():
+    assert client_ip("203.0.113.8", "1.1.1.1, 10.1.1.1", "10.0.0.1") == "203.0.113.8"
+    assert client_ip(None, "198.51.100.4, 10.1.1.9, 10.1.1.8", "10.0.0.1") == "198.51.100.4"
+    assert client_ip("  203.0.113.9  ", None, "10.0.0.1") == "203.0.113.9"
+    assert client_ip(None, None, "10.0.0.8") == "10.0.0.8"
+    assert client_ip("", "", "10.0.0.8") == "10.0.0.8"
 
 
 def test_sliding_window_counts_the_overlapping_previous_minute():
@@ -65,16 +66,44 @@ def test_health_is_exempt_and_api_returns_retry_after():
     client = TestClient(_limited_app(ip_limit=2, search_limit=20))
     for _ in range(5):
         assert client.get("/health").status_code == 200
-    assert client.get("/api/companies", headers={"X-Forwarded-For": "9.9.9.9, 203.0.113.5"}).status_code == 200
-    assert client.get("/api/companies", headers={"X-Forwarded-For": "8.8.8.8, 203.0.113.5"}).status_code == 200
-    blocked = client.get("/api/companies", headers={"X-Forwarded-For": "1.2.3.4, 203.0.113.5"})
+    shared = {"CF-Connecting-IP": "203.0.113.5", "X-Forwarded-For": "10.1.1.1, 10.1.1.2"}
+    assert client.get("/api/companies", headers=shared).status_code == 200
+    rotating = {"CF-Connecting-IP": "203.0.113.5", "X-Forwarded-For": "10.9.9.9, 10.8.8.8"}
+    assert client.get("/api/companies", headers=rotating).status_code == 200
+    blocked = client.get("/api/companies", headers={"CF-Connecting-IP": "203.0.113.5"})
     assert blocked.status_code == 429
     assert blocked.headers["retry-after"] == "60"
     assert blocked.headers["x-content-type-options"] == "nosniff"
     assert blocked.headers["x-frame-options"] == "DENY"
     assert blocked.json()["detail"] == "Rate limit exceeded"
-    other = client.get("/api/companies", headers={"X-Forwarded-For": "203.0.113.5, 203.0.113.9"})
+    other = client.get("/api/companies", headers={"X-Forwarded-For": "198.51.100.20, 10.1.1.1"})
     assert other.status_code == 200
+
+
+def test_limiter_debug_log_hashes_the_address():
+    client = TestClient(_limited_app(ip_limit=60, search_limit=20))
+    import logging
+
+    from app.rate_limit import key_hash
+
+    address = "203.0.113.44"
+    logger = logging.getLogger("app.rate_limit")
+    logger.setLevel(logging.DEBUG)
+    records: list[logging.LogRecord] = []
+
+    class Grab(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    handler = Grab()
+    logger.addHandler(handler)
+    try:
+        assert client.get("/api/companies", headers={"CF-Connecting-IP": address}).status_code == 200
+    finally:
+        logger.removeHandler(handler)
+    messages = " ".join(record.getMessage() for record in records)
+    assert address not in messages
+    assert key_hash(address) in messages
 
 
 def test_search_limit_is_per_ip_and_user():

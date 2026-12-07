@@ -52,7 +52,7 @@ Ingest graph: `parse → chunk → embed → upsert → record`. Parse uses Lang
 - **LangChain** owns Gemini chat, structured output, embeddings, prompts, Documents, and the Qdrant hybrid retriever. `gemini-embedding-2` folds every string in one request into a single vector, so `embed_documents` forces a batch size of one.
 - **LangGraph** is the query workflow and the ingest workflow. Conditional edges are the refusal, fallback, and empty-result paths. `astream_events` is the thought trace: one step per node, with latency.
 - **Postgres** holds companies, users, plays, assignments, reps, submissions, feedback, and answer feedback. The same database holds LangGraph checkpoints, so a thread resumes from `user_id` + `thread_id`.
-- **Qdrant** is the retrieval index. **pgvector was rejected.** Hybrid dense + BM25 with RRF, array payload filters, and a per-tenant HNSW graph are native in Qdrant. Doing that inside Postgres would mean a second ranking path and hand-rolled fusion. Postgres stays the system of record for who may see what.
+- **Qdrant** is the retrieval index. The Python client is 1.20.x, matching the server. **pgvector was rejected.** Hybrid dense + BM25 with RRF, array payload filters, and a per-tenant HNSW graph are native in Qdrant. Doing that inside Postgres would mean a second ranking path and hand-rolled fusion. Postgres stays the system of record for who may see what.
 - **Jev decides.** One fused call returns tier, intent, brand, and whether the request is unauthorized. There is no regex, no keyword list, and no substring check on the query. If a field’s confidence is below `DECISION_CONFIDENCE_THRESHOLD`, that field is re-asked with Gemini Flash structured output, and both results are logged on the trace. A detected brand is a hard `products` filter, which is also how “Sentalink” resolves to Sentilink.
 
 Guardrail strings are constants and match section 4 of the spec:
@@ -181,7 +181,7 @@ Copy `.env.example` to `.env`. Never commit secrets.
 - Build: Docker build from `backend/Dockerfile`
 - Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT` (the image command)
 - Health check path: `/health` (not under `/api/`, so it is not rate limited)
-- Client IP: the last `X-Forwarded-For` entry. Render appends the connecting client there. Earlier entries are ignored because the caller can set them. The process does not use `uvicorn --proxy-headers --forwarded-allow-ips='*'`, which would trust a `Forwarded` header from any peer.
+- Client IP: `CF-Connecting-IP` when Cloudflare set it (it strips a client-sent copy). Otherwise the first `X-Forwarded-For` entry, which is the original client. Later entries are rotating Cloudflare or Render proxy addresses and are not the bucket key. If neither header is present, the socket peer is used. Debug logs store a hash of that identity, not the address.
 - Rate limit: a sliding window in Postgres table `rate_buckets` (current minute plus the overlapping part of the previous minute). 60 requests per minute per IP on `/api/`, and 20 per minute per IP plus `user_id` on `/api/search`. Over the limit returns 429 with `Retry-After`.
 
 Set on the service: `GEMINI_API_KEY`, `TYPESAFE_API_KEY`, `COHERE_API_KEY`, `DATABASE_URL` (Supabase, with `sslmode=require`), `QDRANT_URL`, `QDRANT_API_KEY`, and `CORS_ORIGINS` (the Vercel origin). The dataset is copied into the image at `/data`.

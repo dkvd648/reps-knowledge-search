@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 trace_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("trace_id", default="-")
 
-_EXTRA_KEYS = ("event", "latency_ms", "hits", "step", "status_code")
+_EXTRA_KEYS = ("event", "latency_ms", "hits", "step", "status_code", "limit_key_hash")
 
 
 class JsonFormatter(logging.Formatter):
