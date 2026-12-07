@@ -22,6 +22,7 @@ from app.catalog import THUMBNAILS, merge_labels, products_for_file, products_fo
 from app.chunk_docs import enrich_documents
 from app.config import get_settings
 from app.db import dispose_db, get_session_factory, init_db
+from app.gemini_retry import embed_with_pace
 from app.loaders import load_asset_documents, load_csv_documents
 from app.logging_config import setup_logging
 from app.models import Asset, Company, Feedback, IngestRun, Play, PlayAssignment, Rep, Submission, User
@@ -361,11 +362,12 @@ def build_ingest_graph(settings, store: QdrantStore | None, embeddings, sparse):
                     payload["ingested_at"] = current.get("ingested_at")
                     await store.set_payload(point_id, payload)
                 continue
-            dense = await asyncio.to_thread(
+            dense = await embed_with_pace(
                 embeddings.embed_query,
                 document.page_content,
-                task_type="RETRIEVAL_DOCUMENT",
-                title=document.metadata.get("asset_title"),
+                document.metadata.get("asset_title"),
+                pace_seconds=settings.gemini_embed_pace_seconds,
+                retry_limit=settings.gemini_embed_retry_limit,
             )
             sparse_vector = await asyncio.to_thread(sparse.embed_query, document.page_content)
             embedded.append(

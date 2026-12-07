@@ -10,6 +10,12 @@ services:
         sync: false
       - key: GEMINI_MODEL
         value: gemini-3.8-flash
+      - key: GEMINI_FALLBACK_MODEL
+        sync: false
+      - key: GEMINI_EMBED_PACE_SECONDS
+        value: "0.25"
+      - key: GEMINI_EMBED_RETRY_LIMIT
+        value: "5"
       - key: EMBEDDING_MODEL
         value: gemini-embedding-2
       - key: EMBEDDING_DIMENSIONALITY

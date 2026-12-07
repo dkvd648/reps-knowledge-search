@@ -89,6 +89,8 @@ Indexes, all in RAM (`on_disk=false`):
 
 Dense vectors use cosine, 768 dimensions, `on_disk=false`. HNSW `m=0` turns off the global graph. `payload_m=16` builds a graph per `company_id`. A filtered search walks one company’s graph instead of hopping across tenants and discarding neighbors. The sparse BM25 index is also in RAM, with Qdrant’s IDF modifier on top of fastembed term frequencies. The segment memmap threshold is set high so this demo corpus is not paged to disk. Fusion is reciprocal rank fusion. The retriever returns the prefetch window (default 50). Cohere Rerank v5 (`rerank-v5.0-pro` on the v2 endpoint, `AsyncClientV2`, `max_retries=0`, about a 2 second timeout) reorders those candidates using the full chunk text plus title, section, and page or timestamp. A live 50-document call measured about 340 ms. The top 8 remain, unless `RERANK_SCORE_FLOOR` drops weaker scores. HTTP 429 from a trial key falls straight through to a Gemini listwise rerank of the same full texts. If that also fails, the fused order is kept. The thought trace records the path (`cohere`, `gemini`, `fused`, or `skipped`) and its latency. `rerank-v5.0-fast` is the same generation if the 2 second budget is tighter; set `COHERE_RERANK_MODEL`.
 
+Answer generation retries HTTP 503 up to three times, waiting 2 seconds and then 6 seconds. HTTP 429 is not retried: if `GEMINI_FALLBACK_MODEL` is set, that model is used once; otherwise the stream emits a quota error immediately. Ingest embeddings pause between calls and retry HTTP 429 with a capped backoff so a full `python -m app.ingest` can finish through a rate limit.
+
 `make eval` runs every spec case with reranking on and off. It pauses `EVAL_RERANK_DELAY_SECONDS` after each reranked call, then writes citation hit rate and p50/p95 total and rerank latency for both modes.
 
 ## Context window
@@ -134,6 +136,9 @@ Copy `.env.example` to `.env`. Never commit secrets.
 | --- | --- |
 | `GEMINI_API_KEY` | Gemini Developer API key |
 | `GEMINI_MODEL` | Chat model. Default `gemini-3.8-flash` |
+| `GEMINI_FALLBACK_MODEL` | Chat model used after HTTP 429. Empty means the stream emits a quota error immediately |
+| `GEMINI_EMBED_PACE_SECONDS` | Pause between ingest embedding calls. Default `0.25` |
+| `GEMINI_EMBED_RETRY_LIMIT` | How many times ingest retries an embedding HTTP 429. Default `5` |
 | `EMBEDDING_MODEL` | Default `gemini-embedding-2` |
 | `EMBEDDING_DIMENSIONALITY` | Default `768` |
 | `TYPESAFE_API_KEY` | Jev bearer token |
