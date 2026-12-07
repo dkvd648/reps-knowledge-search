@@ -1,0 +1,186 @@
+"""Scope resolution and the hard filter. Cross-tenant rows cannot match."""
+
+from qdrant_client.http import models
+
+from app.filters import build_search_filter
+from app.guardrails import BRAND_UNSPECIFIED, INTENT_BOTH, INTENT_HISTORY, INTENT_KNOWLEDGE
+from app.schemas import SearchIn
+from app.scope import (
+    AssignmentView,
+    CompanyView,
+    PlayView,
+    RepView,
+    ScopeError,
+    UserView,
+    resolve_scope,
+)
+
+
+def _user(company="comp-veldra-001", active=True):
+    return UserView("user-1", "aaron-veldra", "Aaron Montgomery", "Sales Representative", "NA", company, active)
+
+
+def _company(company_id="comp-veldra-001"):
+    return CompanyView(company_id, "Veldra", "Wellness")
+
+
+def _play(play_id, company_id, title="Play"):
+    return PlayView(play_id, title, "", company_id, True, ["Amproxin"])
+
+
+def test_missing_and_inactive_users():
+    try:
+        resolve_scope(None, _company(), [], [], [])
+        raise AssertionError("expected missing user")
+    except ScopeError as exc:
+        assert exc.status_code == 404
+    try:
+        resolve_scope(_user(active=False), _company(), [], [], [])
+        raise AssertionError("expected inactive user")
+    except ScopeError as exc:
+        assert exc.status_code == 403
+
+
+def test_cross_company_assignment_is_dropped():
+    user = _user("comp-sentivue-004")
+    company = _company("comp-sentivue-004")
+    plays = [
+        _play("play-sen-002", "comp-sentivue-004", "Sentilink"),
+        _play("play-hex-001", "comp-hexaloom-005", "Hexenon"),
+    ]
+    assignments = [AssignmentView("play-sen-002"), AssignmentView("play-hex-001")]
+    reps = [
+        RepView("rep-sen", "Sentilink", "watch", "", "play-sen-002", "Sentilink"),
+        RepView("rep-hex", "Hexenon", "watch", "", "play-hex-001", "Hexenon"),
+    ]
+    scope = resolve_scope(user, company, assignments, plays, reps)
+    assert scope.play_ids == ["play-sen-002"]
+    assert "play-hex-001" in scope.dropped_play_ids
+    assert [rep.id for rep in scope.reps] == ["rep-sen"]
+
+
+def test_client_cannot_send_scope():
+    parsed = SearchIn.model_validate(
+        {"user_id": "user-1", "query": "dosage", "play_ids": ["play-other"], "company_id": "comp-other"}
+    )
+    assert parsed.user_id == "user-1"
+    assert not hasattr(parsed, "play_ids")
+
+
+def _matches(condition, payload) -> bool:
+    if isinstance(condition, models.Filter):
+        if condition.must and not all(_matches(item, payload) for item in condition.must):
+            return False
+        if condition.should and not any(_matches(item, payload) for item in condition.should):
+            return False
+        if condition.must_not and any(_matches(item, payload) for item in condition.must_not):
+            return False
+        return True
+    match = condition.match
+    value = payload.get(condition.key)
+    if isinstance(match, models.MatchValue):
+        return value == match.value
+    if isinstance(match, models.MatchAny):
+        if isinstance(value, list):
+            return any(item in match.any for item in value)
+        return value in match.any
+    return False
+
+
+def _scope():
+    user = _user()
+    plays = [_play("play-vel-001", "comp-veldra-001"), _play("play-vel-002", "comp-veldra-001", "Zaloric")]
+    return resolve_scope(
+        user,
+        _company(),
+        [AssignmentView("play-vel-001")],
+        plays,
+        [],
+    )
+
+
+def test_filter_blocks_other_company_and_other_owner():
+    scope = _scope()
+    query_filter = build_search_filter(scope, brand=None, intent=INTENT_BOTH)
+    assert _matches(
+        query_filter,
+        {"company_id": "comp-veldra-001", "visibility": "shared", "play_ids": ["play-vel-001"]},
+    )
+    assert not _matches(
+        query_filter,
+        {"company_id": "comp-kyberon-003", "visibility": "shared", "play_ids": ["play-vel-001"]},
+    )
+    assert not _matches(
+        query_filter,
+        {
+            "company_id": "comp-veldra-001",
+            "visibility": "private",
+            "play_ids": ["play-vel-001"],
+            "owner_user_id": "someone-else",
+        },
+    )
+    assert _matches(
+        query_filter,
+        {"company_id": "comp-veldra-001", "visibility": "private", "play_ids": [], "owner_user_id": "user-1"},
+    )
+    assert not _matches(
+        query_filter,
+        {"company_id": "comp-veldra-001", "visibility": "shared", "play_ids": ["play-vel-002"]},
+    )
+
+
+def test_intent_and_brand_filters():
+    scope = _scope()
+    history = build_search_filter(scope, brand=None, intent=INTENT_HISTORY)
+    assert not _matches(
+        history,
+        {"company_id": "comp-veldra-001", "visibility": "shared", "play_ids": ["play-vel-001"]},
+    )
+    knowledge = build_search_filter(scope, brand="Amproxin", intent=INTENT_KNOWLEDGE)
+    assert _matches(
+        knowledge,
+        {
+            "company_id": "comp-veldra-001",
+            "visibility": "shared",
+            "play_ids": ["play-vel-001"],
+            "products": ["Amproxin"],
+        },
+    )
+    assert not _matches(
+        knowledge,
+        {
+            "company_id": "comp-veldra-001",
+            "visibility": "shared",
+            "play_ids": ["play-vel-001"],
+            "products": ["Zaloric"],
+        },
+    )
+    unspecified = build_search_filter(scope, brand=BRAND_UNSPECIFIED, intent=INTENT_KNOWLEDGE)
+    assert _matches(
+        unspecified,
+        {"company_id": "comp-veldra-001", "visibility": "shared", "play_ids": ["play-vel-001"]},
+    )
+
+
+def test_filter_always_carries_company():
+    scope = _scope()
+    query_filter = build_search_filter(scope, brand=None, intent=INTENT_BOTH)
+    keys = []
+
+    def walk(condition):
+        if isinstance(condition, models.Filter):
+            for item in condition.must or []:
+                walk(item)
+            for item in condition.should or []:
+                walk(item)
+            return
+        keys.append(condition.key)
+
+    walk(query_filter)
+    assert "company_id" in keys
+    try:
+        scope.company_id = ""
+        build_search_filter(scope, brand=None, intent=INTENT_BOTH)
+        raise AssertionError("empty company must fail")
+    except ValueError:
+        pass

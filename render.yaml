@@ -1,0 +1,66 @@
+services:
+  - type: web
+    name: reps-search-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
+      - key: EMBEDDING_MODEL
+        value: gemini-embedding-2
+      - key: EMBEDDING_DIMENSIONALITY
+        value: "768"
+      - key: TYPESAFE_API_KEY
+        sync: false
+      - key: TYPESAFE_MODEL
+        value: jev-latest
+      - key: TYPESAFE_BASE_URL
+        value: https://api.typesafe.ai
+      - key: DECISION_CONFIDENCE_THRESHOLD
+        value: "0.6"
+      - key: DATABASE_URL
+        sync: false
+      - key: QDRANT_URL
+        sync: false
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: QDRANT_COLLECTION
+        value: reps_chunks
+      - key: CORS_ORIGINS
+        sync: false
+      - key: DATA_DIR
+        value: /data
+      - key: INGEST_ON_STARTUP
+        value: "false"
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "60"
+      - key: LOG_LEVEL
+        value: INFO
+      - key: GEMINI_INPUT_TOKEN_LIMIT
+        value: "1048576"
+      - key: GEMINI_OUTPUT_TOKEN_RESERVE
+        value: "65536"
+      - key: CONTEXT_BUDGET_RATIO
+        value: "0.9"
+      - key: RECENT_MESSAGES_TO_KEEP
+        value: "4"
+      - key: HNSW_M
+        value: "0"
+      - key: HNSW_PAYLOAD_M
+        value: "16"
+      - key: HNSW_EF
+        value: "64"
+      - key: RETRIEVAL_PREFETCH_LIMIT
+        value: "50"
+      - key: RERANK_TOP_N
+        value: "8"
+      - key: COHERE_API_KEY
+        sync: false
+      - key: COHERE_RERANK_MODEL
+        value: rerank-v5.0-pro
+      - key: COHERE_RERANK_TIMEOUT_SECONDS
+        value: "2"

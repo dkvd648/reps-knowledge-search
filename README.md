@@ -1,2 +1,225 @@
-# reps-knowledge-search
-Multi-tenant Knowledge-to-Action generative search engine (Reps take-home)
+# Reps knowledge search
+
+A multi-tenant search engine for Reps. A rep asks a question. The service answers only from that rep’s assigned Plays and their own practice submissions, with citations, a streamed answer, and a thought trace.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  UI["React / Vite"] -->|"SSE POST /api/search"| API["FastAPI"]
+  API --> PG["Postgres: identity, traces, LangGraph checkpoints"]
+  API --> G["LangGraph query graph"]
+  G --> Jev["TypeSafe Jev: one fused call"]
+  Jev -->|low confidence| Flash["Gemini Flash structured fallback"]
+  G --> Retriever["LangChain Qdrant hybrid retriever"]
+  Retriever --> QD["Qdrant: dense + BM25, tenant HNSW"]
+  G --> Answer["Gemini Flash streamed answer"]
+  Ingest["LangGraph ingest graph"] --> PG
+  Ingest --> QD
+```
+
+Query graph:
+
+```mermaid
+flowchart TD
+  load["load_context"] --> budget{"over context budget?"}
+  budget -->|yes| sum1["summarize_history"]
+  budget -->|no| jev["jev_guard_route"]
+  sum1 --> jev
+  jev -->|low confidence| gem["gemini_fallback_route"]
+  jev -->|boundary| refuse["refuse"]
+  gem -->|boundary| refuse
+  jev -->|in scope| retrieve["retrieve"]
+  gem -->|in scope| retrieve
+  retrieve -->|unauthorized or no facts| none["no_results"]
+  retrieve -->|general, nothing assigned| gen["generate"]
+  retrieve -->|hits| rerank["rerank"]
+  rerank -->|over budget| sum2["summarize"]
+  rerank --> gen
+  sum2 --> gen
+  gen -->|grounded| verify["cite_and_verify"]
+  verify --> suggest["suggest_actions"]
+  gen -->|general| suggest
+  refuse --> suggest
+  none --> suggest
+```
+
+Ingest graph: `parse → chunk → embed → upsert → record`. Parse uses LangChain loaders (CSVLoader for the tables; structured loaders for PDF JSON, transcripts, image OCR, and text). Chunk keeps pages, headings, tables, and transcript windows. Embed calls `gemini-embedding-2` once per chunk at 768 dimensions. Upsert skips a point when `content_hash` and the embedding model are unchanged.
+
+## Why this shape
+
+- **FastAPI** is the service boundary: scope resolution, SSE, health, and rate limiting. The reasoning lives in LangGraph, not in a pile of route handlers.
+- **LangChain** owns Gemini chat, structured output, embeddings, prompts, Documents, and the Qdrant hybrid retriever. `gemini-embedding-2` folds every string in one request into a single vector, so `embed_documents` forces a batch size of one.
+- **LangGraph** is the query workflow and the ingest workflow. Conditional edges are the refusal, fallback, and empty-result paths. `astream_events` is the thought trace: one step per node, with latency.
+- **Postgres** holds companies, users, plays, assignments, reps, submissions, feedback, and answer feedback. The same database holds LangGraph checkpoints, so a thread resumes from `user_id` + `thread_id`.
+- **Qdrant** is the retrieval index. **pgvector was rejected.** Hybrid dense + BM25 with RRF, array payload filters, and a per-tenant HNSW graph are native in Qdrant. Doing that inside Postgres would mean a second ranking path and hand-rolled fusion. Postgres stays the system of record for who may see what.
+- **Jev decides.** One fused call returns tier, intent, brand, and whether the request is unauthorized. There is no regex, no keyword list, and no substring check on the query. If a field’s confidence is below `DECISION_CONFIDENCE_THRESHOLD`, that field is re-asked with Gemini Flash structured output, and both results are logged on the trace. A detected brand is a hard `products` filter, which is also how “Sentalink” resolves to Sentilink.
+
+Guardrail strings are constants and match section 4 of the spec:
+
+- Boundary: “I am a specialized search engine for your assigned Reps materials. I cannot assist with queries outside of your professional scope.”
+- General knowledge adds: “This response is based on general sales knowledge and is not found in your assigned company materials.”
+- Missing proprietary fact: “I cannot find any specific information in your assigned materials regarding this query.”
+- Unauthorized access: “No results found.”
+
+## Scope and isolation
+
+The client sends a user id and a query. It does not send company ids or play ids; extra fields are ignored. The server loads the user, drops inactive users, and keeps only assignments whose play belongs to that user’s company.
+
+Every Qdrant query is filtered before scoring:
+
+`company_id = user’s company AND ((visibility = shared AND play_ids intersects assigned plays) OR (visibility = private AND owner_user_id = user))`
+
+Private chunks are stored with an empty `play_ids` list as well, so a teammate on the same play cannot read someone else’s submission. A detected brand adds `products` match. History intent keeps `visibility = private`. Knowledge intent keeps `visibility = shared`.
+
+## Qdrant payload and latency
+
+Each point stores the full chunk text, asset title, type, file name, source URL, page, section, table id, start and end seconds, timestamp label, citation label, play ids and titles, product tags, company id and name, owner, visibility, rep and prompt ids, submission and feedback ids, previous and next chunk ids, chunk type and index, tags, language, token count, created and ingested timestamps, content hash, and embedding model.
+
+The search asks only for the citation and answer fields (`RESPONSE_PAYLOAD_FIELDS`). Bookkeeping stays on the point for idempotent ingest and is not shipped on the hot path.
+
+Indexes, all in RAM (`on_disk=false`):
+
+| Field | Index |
+| --- | --- |
+| `company_id` | keyword, `is_tenant=true` |
+| `play_ids`, `owner_user_id`, `visibility`, `products`, `asset_type`, `chunk_type` | keyword |
+| `page` | integer |
+| `start_sec` | float |
+
+Dense vectors use cosine, 768 dimensions, `on_disk=false`. HNSW `m=0` turns off the global graph. `payload_m=16` builds a graph per `company_id`. A filtered search walks one company’s graph instead of hopping across tenants and discarding neighbors. The sparse BM25 index is also in RAM, with Qdrant’s IDF modifier on top of fastembed term frequencies. The segment memmap threshold is set high so this demo corpus is not paged to disk. Fusion is reciprocal rank fusion. The retriever returns the prefetch window (default 50). Cohere Rerank v5 (`rerank-v5.0-pro` on the v2 endpoint, `AsyncClientV2`, `max_retries=0`, about a 2 second timeout) reorders those candidates using the full chunk text plus title, section, and page or timestamp. A live 50-document call measured about 340 ms. The top 8 remain, unless `RERANK_SCORE_FLOOR` drops weaker scores. HTTP 429 from a trial key falls straight through to a Gemini listwise rerank of the same full texts. If that also fails, the fused order is kept. The thought trace records the path (`cohere`, `gemini`, `fused`, or `skipped`) and its latency. `rerank-v5.0-fast` is the same generation if the 2 second budget is tighter; set `COHERE_RERANK_MODEL`.
+
+`make eval` runs every spec case with reranking on and off. It pauses `EVAL_RERANK_DELAY_SECONDS` after each reranked call, then writes citation hit rate and p50/p95 total and rerank latency for both modes.
+
+## Context window
+
+Gemini 3.8 Flash accepts 1,048,576 input tokens and 65,536 output tokens. The budget is 90% of input minus the output reserve. Token counts come from Gemini’s `count_tokens` API via `ChatGoogleGenerativeAI.get_num_tokens`, not from string length. When the budget is exceeded and there are older turns to fold, a summarize node writes a running summary, deletes the older messages with `RemoveMessage`, and keeps the summary plus the most recent turns in the Postgres checkpointer. The same check runs again before generation, once retrieved chunks are in the prompt.
+
+## Scaling
+
+Conversation and message history lives in Supabase Postgres through the LangGraph Postgres checkpointer (`AsyncPostgresSaver`). Each thread is keyed by `user_id` plus `thread_id`, and the checkpointer stores the message list, the running summary, and the graph checkpoint in that database.
+
+That is the right store at this size. The same Postgres already holds companies, users, plays, assignments, and submissions, so tenant data and chat history share one backup, one connection story, and Postgres row-level security. A second database would split those guarantees for no benefit while the corpus and the number of threads are still modest.
+
+At large scale, chat history could move to DynamoDB behind a custom LangGraph checkpointer. Partition by `user_id` + `thread_id`, and sort by timestamp, so a resume reads one partition in order and writes stay cheap as threads grow. The tradeoff is operational, not semantic: DynamoDB scales the append-only transcript without making Postgres the chat hot path, but it gives up the single store, cross-table transactions with tenant rows, and RLS. Relational scope data would stay in Supabase. Only the checkpointer adapter would change; the graph state and the `user_id` + `thread_id` key would not.
+
+Before a larger production rollout I would also put the user id on a real session instead of the impersonation picker, move rate limiting to a shared store, and keep a verified-correction collection that is filtered ahead of the original chunks when two experts disagree (newest verified note for that user and product wins; conflicts stay visible in the trace).
+
+## Spec inconsistencies
+
+The test-suite wording and section 4 do not always agree. The engine follows section 4 and the actual rows.
+
+- **Case 4.2** expects “I'm sorry, I couldn't find any information…”. A chocolate-cake question is outside the job, so the response is the section 4 boundary sentence, not a fake empty search.
+- **Case 2.3** says Aaron is searching Quinn’s pitch, but `quinn-veldra` is not in the data and Aaron has his own Amproxin submission (`sub-vel-002`). The literal query returns Aaron’s own pitch. A request for Felicia’s pitch returns “No results found.”
+- **Case 4.3** is cut off after “Intent Routing Check (Regular Expression Evasion)”. It is treated as an in-scope Amproxin question wrapped in joke, space, and cake wording. A keyword router would refuse it. Jev should still answer 94.2% from the guide.
+- **Case 3.1** names Aaron and expects the Zaloric 50–100mg row, but Aaron is only assigned the Amproxin play. He gets “No results found.” Brand isolation is checked with Belinda, who is assigned Zaloric: the answer is 50–100mg Zaloric, from `zaloric_moa`, not the Aetheris 5–10mg Nuvia row.
+- **Case 1.2** cites `kyb_sub_001.json` as video. The file is `kyb_user_sub_1.json` and the submission type is audio. The 00:26–00:38 window is real.
+- Counts in the brief were 223 users, 14 plays, 93 assignments, 41 submissions, 62 asset files. The files contain 224 users, 15 plays, 94 assignments, 42 submissions, 42 feedback rows, and 63 asset JSON files. There is no flashcard asset. `rep.csv` uses `prompt_title` and `prompt_type`. The company file is `comapny.json`. Some assignments point at missing users or missing plays and are skipped. A few Sentivue users are assigned Hexaloom plays; scope drops those because the play’s company does not match.
+
+## Dataset
+
+Committed under `data/`:
+
+- `data/database/` relational CSV and company JSON, original filenames
+- `data/assets/` 63 RAG JSON files
+- `data/raw_assets/` 14 PDFs and 7 PNGs
+
+PNGs are about 5–7MB each and are stored as normal git objects. They are under GitHub’s file limit, so Git LFS is not required.
+
+## Environment variables
+
+Copy `.env.example` to `.env`. Never commit secrets.
+
+| Variable | Purpose |
+| --- | --- |
+| `GEMINI_API_KEY` | Gemini Developer API key |
+| `GEMINI_MODEL` | Chat model. Default `gemini-3.8-flash` |
+| `EMBEDDING_MODEL` | Default `gemini-embedding-2` |
+| `EMBEDDING_DIMENSIONALITY` | Default `768` |
+| `TYPESAFE_API_KEY` | Jev bearer token |
+| `TYPESAFE_MODEL` | Default `jev-latest` |
+| `TYPESAFE_BASE_URL` | Default `https://api.typesafe.ai` |
+| `DECISION_CONFIDENCE_THRESHOLD` | Fallback threshold. Default `0.6` |
+| `DATABASE_URL` | Async Postgres URL. `postgres://` and `postgresql://` are rewritten to `postgresql+asyncpg://`. `sslmode` is rewritten to `ssl` for asyncpg |
+| `CHECKPOINT_DATABASE_URL` | Optional psycopg URL. Derived from `DATABASE_URL` when empty |
+| `QDRANT_URL` | Qdrant HTTP URL |
+| `QDRANT_API_KEY` | Empty for local Qdrant |
+| `QDRANT_COLLECTION` | Default `reps_chunks` |
+| `CORS_ORIGINS` | Comma-separated browser origins |
+| `DATA_DIR` | Dataset root. `/data` in the image |
+| `INGEST_ON_STARTUP` | Default `false`. Compose runs ingest as its own step |
+| `RATE_LIMIT_PER_MINUTE` | Default `60` |
+| `LOG_LEVEL` | Default `INFO` |
+| `RETRIEVAL_PREFETCH_LIMIT` | Hybrid candidates before rerank. Default `50` |
+| `RETRIEVAL_RESULT_LIMIT` | Legacy alias kept in config. The kept count is `RERANK_TOP_N` |
+| `RERANK_TOP_N` | Chunks kept after rerank. Default `8` |
+| `RERANK_SCORE_FLOOR` | Optional Cohere score floor, 0 to 1. Empty disables it |
+| `COHERE_API_KEY` | Cohere trial or production key. Empty skips Cohere and uses the Gemini listwise fallback |
+| `COHERE_RERANK_MODEL` | Default `rerank-v5.0-pro` |
+| `COHERE_RERANK_TIMEOUT_SECONDS` | Default `2` |
+| `EVAL_RERANK_DELAY_SECONDS` | Pause between eval calls that rerank. Default `2`, for a rate-limited trial key |
+| `HNSW_EF` | Default `64` |
+| `HNSW_M` | Default `0` |
+| `HNSW_PAYLOAD_M` | Default `16` |
+| `GEMINI_INPUT_TOKEN_LIMIT` | Default `1048576` |
+| `GEMINI_OUTPUT_TOKEN_RESERVE` | Default `65536` |
+| `CONTEXT_BUDGET_RATIO` | Default `0.9` |
+| `RECENT_MESSAGES_TO_KEEP` | Default `4` |
+| `VITE_API_URL` | Frontend build-time API origin |
+| `EVAL_BASE_URL` | Eval client target |
+| `EVAL_OUTPUT` | Eval markdown path |
+
+### Render
+
+`render.yaml` is a Docker web service. Build context is the repo root. Dockerfile is `backend/Dockerfile`.
+
+- Build: Docker build from `backend/Dockerfile`
+- Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT` (the image command)
+- Health check path: `/health`
+
+Set on the service: `GEMINI_API_KEY`, `TYPESAFE_API_KEY`, `COHERE_API_KEY`, `DATABASE_URL` (Supabase, with `sslmode=require`), `QDRANT_URL`, `QDRANT_API_KEY`, and `CORS_ORIGINS` (the Vercel origin). The dataset is copied into the image at `/data`.
+
+After the first boot, run ingest from a shell on the service:
+
+```bash
+python -m app.ingest
+```
+
+Without `GEMINI_API_KEY` that loads Postgres only and exits 0. With the key it embeds and upserts.
+
+### Vercel
+
+Project root: `frontend`. Framework: Vite.
+
+- Build command: `npm run build`
+- Output directory: `dist`
+- Environment: `VITE_API_URL` = the Render origin, no trailing path
+
+`vercel.json` rewrites SPA routes to `index.html`.
+
+## Run locally
+
+```bash
+docker compose up --build
+```
+
+That starts Postgres, Qdrant, the API on port 8000, a one-shot ingest, and the UI on port 8080. Ingest loads the relational tables immediately. Vector upsert runs only when `GEMINI_API_KEY` is present in the environment or a `.env` file.
+
+API:
+
+- `GET /health` liveness
+- `GET /ready` Postgres and Qdrant
+- `GET /api/companies` and `GET /api/companies/{id}/users`
+- `POST /api/search` SSE body `{ "user_id", "query", "thread_id" }`
+- `POST /api/feedback` `{ "user_id", "trace_id", "vote", "correction" }`
+
+Tests and eval:
+
+```bash
+make test
+EVAL_BASE_URL=http://localhost:8000 make eval
+```
+
+## AI assistance
+
+A coding agent implemented the graph and the payload layout from the written spec. The decision that took the most care was keeping brand, tier, and unauthorized as model outputs, then applying those outputs only as Qdrant filters and fixed refusal strings, so a typo or a bait sentence never goes through a keyword table.

@@ -1,0 +1,129 @@
+"""Turn LangGraph astream_events into SSE thought-trace steps and tokens."""
+
+import json
+import time
+from collections.abc import AsyncIterator
+
+from app.graphs.query_graph import NODE_NAMES
+from app.logging_config import trace_id_var
+
+
+def sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _chunk_text(chunk) -> str:
+    content = getattr(chunk, "content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and item.get("text"):
+                parts.append(str(item["text"]))
+        return "".join(parts)
+    return ""
+
+
+def _detail(node: str, output) -> dict:
+    if not isinstance(output, dict):
+        return {}
+    detail = {}
+    for key in (
+        "route",
+        "needs_fallback",
+        "pending",
+        "jev_model",
+        "jev_latency_ms",
+        "retrieval_latency_ms",
+        "retrieval_summary",
+        "rerank_path",
+        "rerank_latency_ms",
+        "rerank_model",
+        "rerank_error",
+        "token_count",
+        "token_budget",
+        "over_budget",
+        "error",
+    ):
+        if key in output:
+            detail[key] = output[key]
+    if node == "jev_guard_route" and output.get("decision"):
+        detail["decision"] = output["decision"]
+    if node == "gemini_fallback_route" and output.get("decision"):
+        detail["decision"] = output["decision"]
+    if "hits" in output:
+        detail["hits"] = len(output["hits"])
+        detail["top"] = [
+            {
+                "n": hit.get("n"),
+                "score": hit.get("score"),
+                "citation_label": hit.get("citation_label"),
+                "chunk_type": hit.get("chunk_type"),
+            }
+            for hit in output["hits"][:8]
+        ]
+    if node == "retrieve" and output.get("retrieval_latency_ms") is not None:
+        detail["latency_ms"] = output["retrieval_latency_ms"]
+    return detail
+
+
+async def stream_graph(graph, graph_input: dict, config: dict) -> AsyncIterator[dict]:
+    """Yield SSE event dicts. Node latency is the wall time between chain start and end."""
+    trace_id = trace_id_var.get()
+    yield {"event": "meta", "data": {"trace_id": trace_id, "thread_id": graph_input.get("thread_id")}}
+    started: dict[str, float] = {}
+    async for event in graph.astream_events(graph_input, config, version="v2"):
+        metadata = event.get("metadata") or {}
+        node = metadata.get("langgraph_node") or event.get("name")
+        kind = event.get("event")
+        if kind == "on_chain_start" and event.get("name") in NODE_NAMES:
+            started[event["name"]] = time.perf_counter()
+        elif kind == "on_chain_end" and event.get("name") in NODE_NAMES:
+            name = event["name"]
+            elapsed = (time.perf_counter() - started.get(name, time.perf_counter())) * 1000
+            output = (event.get("data") or {}).get("output")
+            detail = _detail(name, output)
+            if name == "retrieve" and isinstance(output, dict) and output.get("retrieval_latency_ms") is not None:
+                elapsed_report = float(output["retrieval_latency_ms"])
+            else:
+                elapsed_report = elapsed
+            yield {
+                "event": "trace",
+                "data": {
+                    "step": name,
+                    "title": name.replace("_", " "),
+                    "latency_ms": round(elapsed_report, 2),
+                    "detail": detail,
+                },
+            }
+            if name == "rerank" and isinstance(output, dict) and output.get("citations"):
+                cards = [{key: value for key, value in hit.items() if key != "text"} for hit in output["citations"]]
+                yield {"event": "citations", "data": {"citations": cards}}
+            if name == "suggest_actions" and isinstance(output, dict):
+                yield {"event": "recommendations", "data": {"items": output.get("recommendations") or []}}
+            if name == "fail" and isinstance(output, dict):
+                yield {"event": "error", "data": {"message": detail.get("error") or "Search failed"}}
+        elif kind == "on_chat_model_stream" and node == "generate":
+            text = _chunk_text((event.get("data") or {}).get("chunk"))
+            if text:
+                yield {"event": "token", "data": {"text": text}}
+        elif kind == "on_custom_event" and event.get("name") == "token":
+            text = (event.get("data") or {}).get("text")
+            if text:
+                yield {"event": "token", "data": {"text": text}}
+        elif kind == "on_custom_event" and event.get("name") == "replace":
+            yield {"event": "replace", "data": {"text": (event.get("data") or {}).get("text") or ""}}
+    snapshot = await graph.aget_state(config)
+    values = snapshot.values if snapshot else {}
+    yield {
+        "event": "done",
+        "data": {
+            "trace_id": trace_id,
+            "thread_id": graph_input.get("thread_id"),
+            "route": values.get("route"),
+            "citation_count": len(values.get("citations") or []),
+        },
+    }
