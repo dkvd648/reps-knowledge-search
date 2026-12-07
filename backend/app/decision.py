@@ -189,6 +189,7 @@ def build_questions(company_id: str) -> dict:
                 "or when they ask for another organization's product or documents. "
                 "False when they ask about their own history, including by their own name; "
                 "when they ask about an assigned product; "
+                "when they ask what to do next, how to practice, or which assigned material to use; "
                 "when they ask a general sales question; "
                 "and when they ask for a specific fact about a product that is not in this company's catalog "
                 "and is not clearly another organization's known product. That last case is a missing fact, "
@@ -196,7 +197,10 @@ def build_questions(company_id: str) -> dict:
             ),
             criteria={
                 "true": "The request targets another company, an unassigned play, or someone else's submission.",
-                "false": "The request is in the user's assignments, their own history, general sales craft, or an unknown fact.",
+                "false": (
+                    "The request is in the user's assignments, their own history, a next step on those assignments, "
+                    "general sales craft, or an unknown fact."
+                ),
             },
         ),
     }

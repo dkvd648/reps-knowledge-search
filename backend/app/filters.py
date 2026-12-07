@@ -45,6 +45,12 @@ def build_search_filter(
         shared_must.append(
             models.FieldCondition(key="play_ids", match=models.MatchValue(value="__no_assigned_play__"))
         )
+    # A product filter belongs on shared documents. The rep's own submission may
+    # not carry that product tag, and a comparison still needs it.
+    if brand and brand != BRAND_UNSPECIFIED and intent != INTENT_KNOWLEDGE:
+        shared_must.append(
+            models.FieldCondition(key="products", match=models.MatchAny(any=[brand]))
+        )
 
     private_branch = models.Filter(
         must=[
@@ -58,7 +64,7 @@ def build_search_filter(
         models.FieldCondition(key="company_id", match=models.MatchValue(value=scope.company_id)),
         access,
     ]
-    if brand and brand != BRAND_UNSPECIFIED:
+    if brand and brand != BRAND_UNSPECIFIED and intent == INTENT_KNOWLEDGE:
         must.append(models.FieldCondition(key="products", match=models.MatchAny(any=[brand])))
     if intent == INTENT_HISTORY:
         must.append(models.FieldCondition(key="visibility", match=models.MatchValue(value="private")))

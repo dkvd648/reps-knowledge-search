@@ -17,6 +17,7 @@ import {
 } from "./api";
 import { preparedQuery } from "./searchQuery";
 import { firstRepWithPlays, playQuestions, sortReps } from "./suggestions";
+import { AnswerBody } from "./AnswerBody";
 import { Preview, PreviewDialog, VisualCard } from "./VisualCard";
 
 function threadKey(userId: string) {
@@ -61,6 +62,7 @@ export function App() {
   const [error, setError] = useState("");
   const [vote, setVote] = useState<"up" | "down" | "">("");
   const [correction, setCorrection] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(true);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -210,6 +212,7 @@ export function App() {
   function chooseRep(id: string) {
     if (id !== userId) clearResult();
     setUserId(id);
+    setSidebarOpen(false);
   }
 
   async function voteFor(next: "up" | "down") {
@@ -223,7 +226,10 @@ export function App() {
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
+      {sidebarOpen && (
+        <button className="scrim" type="button" aria-label="Close reps" onClick={() => setSidebarOpen(false)} />
+      )}
+      <aside className={sidebarOpen ? "sidebar is-open" : "sidebar"}>
         <div className="brand">
           <div className="brand-mark">
             <p className="eyebrow">Knowledge</p>
@@ -286,6 +292,13 @@ export function App() {
       </aside>
       <section className="workspace">
         <form className="search-bar" onSubmit={onSearch}>
+          <button
+            className="btn btn-secondary menu-toggle"
+            type="button"
+            onClick={() => setSidebarOpen((open) => !open)}
+          >
+            {sidebarOpen ? "Close" : "Reps"}
+          </button>
           <input
             aria-label="Search assigned materials"
             value={query}
@@ -337,10 +350,11 @@ export function App() {
           {answering && (
             <div className="results">
               <div className="answer-col">
-                <p className="answer">
-                  {answer || (busy ? "Reading assigned materials" : "")}
-                  {busy && <span className="caret" />}
-                </p>
+                <AnswerBody
+                  text={answer || (busy ? "Reading assigned materials" : "")}
+                  onCite={(n) => document.getElementById(`cite-${n}`)?.scrollIntoView({ block: "nearest" })}
+                />
+                {busy && <span className="caret" />}
                 {route && (
                   <p className="route">
                     Route · {route}
@@ -367,7 +381,7 @@ export function App() {
                 {citations.map((citation) => {
                   const href = sourceHref(citation.source_url);
                   return (
-                    <article className="cite-card" key={`${citation.n}-${citation.citation_label}`}>
+                    <article className="cite-card" id={`cite-${citation.n}`} key={`${citation.n}-${citation.citation_label}`}>
                       <VisualCard
                         fileName={citation.file_name}
                         thumbnailUrl={citation.thumbnail_url}

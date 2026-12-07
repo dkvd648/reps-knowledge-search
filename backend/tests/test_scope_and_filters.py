@@ -170,6 +170,33 @@ def test_intent_and_brand_filters():
     )
 
 
+def test_comparison_keeps_the_rep_submission_when_a_brand_is_set():
+    scope = _scope()
+    compared = build_search_filter(scope, brand="GridMaster", intent=INTENT_BOTH)
+    assert _matches(
+        compared,
+        {"company_id": "comp-veldra-001", "visibility": "private", "owner_user_id": "user-1", "products": []},
+    )
+    assert not _matches(
+        compared,
+        {
+            "company_id": "comp-veldra-001",
+            "visibility": "shared",
+            "play_ids": ["play-vel-001"],
+            "products": ["K-Stream"],
+        },
+    )
+    assert _matches(
+        compared,
+        {
+            "company_id": "comp-veldra-001",
+            "visibility": "shared",
+            "play_ids": ["play-vel-001"],
+            "products": ["GridMaster"],
+        },
+    )
+
+
 def test_filter_always_carries_company():
     scope = _scope()
     query_filter = build_search_filter(scope, brand=None, intent=INTENT_BOTH)
