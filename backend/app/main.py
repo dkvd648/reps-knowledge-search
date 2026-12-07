@@ -21,7 +21,8 @@ from app.llm import build_chat, build_embeddings
 from app.logging_config import setup_logging, trace_id_var
 from app.models import AnswerFeedback, SearchTrace
 from app.qdrant_store import QdrantStore
-from app.rate_limit import RateLimiter
+from app.rate_limit import rejection
+from app.security import SecurityHeadersMiddleware
 from app.retrieval import HybridSearch
 from app.schemas import FeedbackIn, SearchIn
 from app.scope import ScopeError, scope_to_dict
@@ -29,7 +30,6 @@ from app.stream import sse, stream_graph
 
 log = logging.getLogger(__name__)
 settings = get_settings()
-limiter = RateLimiter(settings.rate_limit_per_minute)
 
 
 class Deps:
@@ -98,10 +98,10 @@ app = FastAPI(title="Reps knowledge search", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list or ["http://localhost:8080"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["X-Trace-Id"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type"],
+    expose_headers=["X-Trace-Id", "Retry-After"],
 )
 
 
@@ -109,18 +109,25 @@ app.add_middleware(
 async def trace_and_limit(request: Request, call_next):
     trace_id = uuid.uuid4().hex
     token = trace_id_var.set(trace_id)
-    path = request.url.path
-    limited = path.startswith("/api/")
-    client = request.client.host if request.client else "local"
-    if limited and not limiter.allow(client):
+    blocked = await rejection(
+        request,
+        ip_limit=settings.rate_limit_per_minute,
+        search_limit=settings.search_rate_limit_per_minute,
+    )
+    if blocked is not None:
         trace_id_var.reset(token)
-        return JSONResponse({"detail": "Rate limit exceeded"}, status_code=429, headers={"X-Trace-Id": trace_id})
+        blocked.headers["X-Trace-Id"] = trace_id
+        return blocked
     try:
         response = await call_next(request)
     finally:
         trace_id_var.reset(token)
     response.headers["X-Trace-Id"] = trace_id
     return response
+
+
+# Outermost, so 429s and streamed search responses both receive the headers.
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 @app.get("/health")

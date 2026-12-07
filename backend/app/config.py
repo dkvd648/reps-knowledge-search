@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     data_dir: str = "./data"
     ingest_on_startup: bool = False
     rate_limit_per_minute: int = 60
+    search_rate_limit_per_minute: int = 20
     log_level: str = "INFO"
 
     retrieval_prefetch_limit: int = 50

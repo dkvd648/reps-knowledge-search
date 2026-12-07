@@ -101,6 +101,16 @@ class Feedback(Base):
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class RateBucket(Base):
+    """Per-minute counters for the sliding API rate limit. Shared by every instance."""
+
+    __tablename__ = "rate_buckets"
+
+    limit_key: Mapped[str] = mapped_column(String(220), primary_key=True)
+    bucket: Mapped[int] = mapped_column(Integer, primary_key=True)
+    hits: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
 class IngestRun(Base):
     __tablename__ = "ingest_runs"
 
