@@ -31,8 +31,10 @@ EVAL_BASE_URL=http://localhost:8000 make eval
 
 | Mode | Citation hit rate | p50 total (ms) | p95 total (ms) | p50 rerank (ms) | p95 rerank (ms) |
 | --- | --- | --- | --- | --- | --- |
-| Rerank on | pending live run |  |  |  |  |
-| Rerank off | pending live run |  |  |  |  |
+| Rerank on | 0.86 | 13882 | 36403 | 186 | 267 |
+| Rerank off | 0.86 | 15368 | 28003 |  |  |
+
+Live eval passed 10 of 14 cases. Known misses: case 2.3 (Aaron's own pitch) did not include the digits 94; case 3.2 (rack baseline versus GridMaster) missed the citation and the figures 24.5, 21.8, and 11.02. The other two misses were not named in the run note. Smoke passed 9 of 13. Known smoke misses: a K-Stream transcript question was answered with GridMaster's 21.8°C instead of K-Stream's 22°; the rack comparison said the sources lacked the baseline; an action question returned "No results found." Tenant isolation passed 5 of 6. The run note did not name the one tenant miss. Other-tenant and unassigned requests are specified to return "No results found." A company-specific fact with nothing retrieved returns the proprietary sentence. Out-of-scope requests return the boundary sentence.
 
 ## Architecture
 

@@ -284,32 +284,38 @@ def build_query_graph(deps: Any, checkpointer=None):
     async def cite_and_verify(state: QueryState, config: RunnableConfig) -> dict:
         hits = list(state.get("hits") or [])
         answer = state.get("answer") or ""
-        if hits and answer.strip() == PROPRIETARY_MESSAGE and deps.chat is not None:
+
+        async def rewrite_from_hits() -> dict:
             rewritten = ""
-            try:
-                follow = REWRITE_PROMPT.invoke({"sources": source_block(hits), "query": state["query"]})
-                result = await deps.chat.ainvoke(follow.to_messages())
-                rewritten = message_text(result).strip()
-            except Exception:
-                rewritten = ""
+            if deps.chat is not None:
+                try:
+                    follow = REWRITE_PROMPT.invoke({"sources": source_block(hits), "query": state["query"]})
+                    result = await deps.chat.ainvoke(follow.to_messages())
+                    rewritten = message_text(result).strip()
+                except Exception:
+                    rewritten = ""
             if not rewritten or rewritten == PROPRIETARY_MESSAGE:
                 rewritten = extractive_answer(hits)
-            if rewritten and rewritten != PROPRIETARY_MESSAGE:
-                replacement_id = uuid.uuid4().hex
-                messages: list[Any] = []
-                if state.get("answer_message_id"):
-                    from langchain_core.messages import RemoveMessage
+            if not rewritten or rewritten == PROPRIETARY_MESSAGE:
+                return {"citations": hits}
+            replacement_id = uuid.uuid4().hex
+            messages: list[Any] = []
+            if state.get("answer_message_id"):
+                from langchain_core.messages import RemoveMessage
 
-                    messages.append(RemoveMessage(id=state["answer_message_id"]))
-                messages.append(AIMessage(content=rewritten, id=replacement_id))
-                await adispatch_replace(config, rewritten)
-                return {
-                    "answer": rewritten,
-                    "route": "grounded",
-                    "citations": hits,
-                    "answer_message_id": replacement_id,
-                    "messages": messages,
-                }
+                messages.append(RemoveMessage(id=state["answer_message_id"]))
+            messages.append(AIMessage(content=rewritten, id=replacement_id))
+            await adispatch_replace(config, rewritten)
+            return {
+                "answer": rewritten,
+                "route": "grounded",
+                "citations": hits,
+                "answer_message_id": replacement_id,
+                "messages": messages,
+            }
+
+        if hits and answer.strip() == PROPRIETARY_MESSAGE:
+            return await rewrite_from_hits()
         if deps.chat is None:
             return {"citations": hits}
         structured = deps.chat.with_structured_output(VERIFY_SCHEMA)
@@ -324,6 +330,11 @@ def build_query_graph(deps: Any, checkpointer=None):
         except Exception:
             return {"citations": hits}
         grounded = bool(verdict.get("grounded")) if isinstance(verdict, dict) else True
+        answered = verdict.get("answers_from_sources") if isinstance(verdict, dict) else None
+        if answered is None:
+            answered = grounded
+        if hits and not answered:
+            return await rewrite_from_hits()
         if grounded:
             return {"citations": hits}
         replacement_id = uuid.uuid4().hex
