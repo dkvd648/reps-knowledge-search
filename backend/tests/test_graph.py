@@ -1,5 +1,7 @@
 """Mocked LangGraph query path, including forced summarization."""
 
+import asyncio
+
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph.message import add_messages
@@ -7,7 +9,8 @@ from langgraph.graph.message import add_messages
 from app.config import Settings
 from app.decision import DecisionService
 from app.graphs.query_graph import build_query_graph
-from app.guardrails import BOUNDARY_MESSAGE, NO_RESULTS_MESSAGE, PROPRIETARY_MESSAGE
+from app.guardrails import BOUNDARY_MESSAGE, NO_RESULTS_MESSAGE, PROPRIETARY_MESSAGE, SEARCH_TIMEOUT_MESSAGE
+from app.stream import stream_graph
 from app.retrieval import Hit, Retrieval
 from app.summarize import should_summarize, summary_update
 
@@ -67,7 +70,12 @@ class Structured:
         if "order" in props:
             return {"order": [1]}
         if "grounded" in props:
-            return {"grounded": True, "used_citations": [1]}
+            return {
+                "grounded": True,
+                "answers_from_sources": True,
+                "covers_asked_entity": True,
+                "used_citations": [1],
+            }
         if "rep_ids" in props:
             return {"rep_ids": ["rep-vel-001"]}
         return {}
@@ -167,7 +175,7 @@ def settings(**overrides):
     return Settings(**base)
 
 
-async def _run(decision, retriever, chat, thread, **setting_overrides):
+async def _run(decision, retriever, chat, thread, query="What is the eradication rate?", **setting_overrides):
     deps = Deps(
         settings(**setting_overrides),
         DecisionService(jev=decision, gemini=FakeGemini(), settings=settings(**setting_overrides)),
@@ -176,7 +184,7 @@ async def _run(decision, retriever, chat, thread, **setting_overrides):
     )
     graph = build_query_graph(deps, checkpointer=MemorySaver())
     return await graph.ainvoke(
-        {"user_id": "user-1", "thread_id": thread, "query": "What is the eradication rate?", "scope": scope_dict()},
+        {"user_id": "user-1", "thread_id": thread, "query": query, "scope": scope_dict()},
         {"configurable": {"thread_id": f"user-1:{thread}"}},
     )
 
@@ -266,6 +274,96 @@ async def test_repeated_refusal_uses_retrieved_snippets():
     assert result["route"] == "grounded"
     assert "Nuvia is the low-dose Lydrenex option" in result["answer"]
     assert result["citations"]
+
+
+class HangChat(FakeChat):
+    async def astream(self, messages, config=None):
+        await asyncio.sleep(5)
+        yield Chunk("late")
+
+
+class CoverageChat(FakeChat):
+    def __init__(self):
+        super().__init__()
+        self.temperature = 0.8
+        self.checks: list[tuple] = []
+
+    def model_copy(self, update=None):
+        copied = CoverageChat()
+        copied.temperature = (update or {}).get("temperature", self.temperature)
+        copied.checks = self.checks
+        return copied
+
+    def with_structured_output(self, schema, method=None):
+        parent = self
+
+        class Bound:
+            async def ainvoke(self, prompt):
+                if "grounded" in schema.get("properties", {}):
+                    parent.checks.append((parent.temperature, method, str(prompt)))
+                    return {
+                        "grounded": True,
+                        "answers_from_sources": True,
+                        "covers_asked_entity": False,
+                        "used_citations": [],
+                    }
+                return {"rep_ids": ["rep-vel-001"]}
+
+        return Bound()
+
+    async def astream(self, messages, config=None):
+        yield Chunk("Amproxin mortality is 2 percent. [1]")
+
+
+async def test_stream_deadline_returns_a_safe_error():
+    result = await _run(
+        FakeJev(JevResponse("company_specific")),
+        FakeRetriever([_nuvia_hit()]),
+        HangChat(),
+        "hang",
+        stream_timeout_seconds=0.05,
+    )
+    assert result["error"] == SEARCH_TIMEOUT_MESSAGE
+    assert result["route"] == "error"
+    assert "late" not in (result.get("answer") or "")
+
+
+async def test_uncovered_product_becomes_the_cannot_find_sentence():
+    chat = CoverageChat()
+    result = await _run(
+        FakeJev(JevResponse("company_specific", brand="Amproxin")),
+        FakeRetriever([_nuvia_hit()]),
+        chat,
+        "vax",
+        query="What is the mortality rate for Vax-Alpha?",
+    )
+    assert result["answer"] == PROPRIETARY_MESSAGE
+    assert result["route"] == "proprietary"
+    assert result["citations"] == []
+    assert chat.summary_calls == 0
+    assert chat.checks
+    temperature, method, prompt = chat.checks[0]
+    assert temperature == 0
+    assert method == "json_schema"
+    assert "What is the mortality rate for Vax-Alpha?" in prompt
+
+
+class SlowGraph:
+    async def astream_events(self, graph_input, config, version="v2"):
+        await asyncio.sleep(2)
+        yield {"event": "on_chain_start", "name": "load_context", "data": {}}
+
+    async def aget_state(self, config):
+        return None
+
+
+async def test_request_deadline_emits_an_sse_error():
+    events = [
+        event
+        async for event in stream_graph(SlowGraph(), {"thread_id": "slow"}, {}, deadline=0.05)
+    ]
+    assert events[0]["event"] == "meta"
+    assert events[-1] == {"event": "error", "data": {"message": SEARCH_TIMEOUT_MESSAGE}}
 
 
 async def test_grounded_answer_uses_retrieved_chunks():

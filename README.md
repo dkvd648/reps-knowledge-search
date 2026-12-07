@@ -31,13 +31,13 @@ EVAL_BASE_URL=http://localhost:8000 make eval
 
 | Mode | Citation hit rate | p50 total (ms) | p95 total (ms) | p50 rerank (ms) | p95 rerank (ms) |
 | --- | --- | --- | --- | --- | --- |
-| Rerank on | 1.00 | 11057 | 83840 |  |  |
-| Rerank off | 1.00 | 9947 | 31290 |  |  |
+| Rerank on | 1.00 | 10820 | 111277 |  |  |
+| Rerank off | 1.00 | 11062 | 26122 |  |  |
 
-Live results on `1f8e3ba`, before the entity-check follow-up: eval 13 of 14, smoke 11 of 13, tenant isolation 6 of 6. Hit rate is 1.00 with rerank on and off. p95 is inflated by case 4.0, which ran about 198 seconds with rerank on. Remaining misses:
+Live results on `4d0bb2a`: eval 13 of 14, smoke 12 of 13, hit rate 1.00 with rerank on and off. Rerank-on p95 is one 248 second stall during answer streaming on eval 4.general. The stream deadline (45 seconds) and the search deadline (90 seconds) bound that path and emit an SSE error instead of hanging. Remaining misses on that run:
 
-- Eval 4.0 and smoke 13. Vax-Alpha mortality was answered with Amproxin figures. It should be "I cannot find any specific information in your assigned materials regarding this query."
-- Smoke 4. "What temperature did I state for K-Stream?" missed 22 and a K-Stream citation. Daphne is assigned GridMaster only; Miles stated the 22° line and is assigned the K-Stream play.
+- Smoke 13. The same Vax-Alpha question that eval 4.0 answers with the cannot-find sentence still returned Amproxin figures.
+- Eval 4.general. "How do I handle price objections?" stalled for about 248 seconds while tokens were streaming.
 
 Other-tenant, unassigned, and peer-submission requests are "No results found." A company fact whose retrieved sources are about a different product is the cannot-find sentence. Only a question that is not about sales or product knowledge is the boundary sentence.
 

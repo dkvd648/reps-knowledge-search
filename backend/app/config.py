@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     search_rate_limit_per_minute: int = 20
     max_body_bytes: int = 1_048_576
     llm_timeout_seconds: float = 30.0
+    # astream does not honor llm_timeout_seconds. This bounds the whole generation call.
+    stream_timeout_seconds: float = 45.0
+    # Wall clock for one search, including retrieval, rerank, and generation.
+    request_timeout_seconds: float = 90.0
     qdrant_timeout_seconds: float = 20.0
     log_level: str = "INFO"
 

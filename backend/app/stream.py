@@ -1,10 +1,12 @@
 """Turn LangGraph astream_events into SSE thought-trace steps and tokens."""
 
+import asyncio
 import json
 import time
 from collections.abc import AsyncIterator
 
 from app.graphs.query_graph import NODE_NAMES
+from app.guardrails import SEARCH_TIMEOUT_MESSAGE
 from app.logging_config import trace_id_var
 
 
@@ -70,10 +72,37 @@ def _detail(node: str, output) -> dict:
     return detail
 
 
-async def stream_graph(graph, graph_input: dict, config: dict) -> AsyncIterator[dict]:
-    """Yield SSE event dicts. Node latency is the wall time between chain start and end."""
+async def stream_graph(
+    graph,
+    graph_input: dict,
+    config: dict,
+    *,
+    deadline: float | None = None,
+) -> AsyncIterator[dict]:
+    """Yield SSE event dicts. Node latency is the wall time between chain start and end.
+
+    deadline is the wall clock for the graph after the opening meta event.
+    """
     trace_id = trace_id_var.get()
     yield {"event": "meta", "data": {"trace_id": trace_id, "thread_id": graph_input.get("thread_id")}}
+
+    async def consume() -> AsyncIterator[dict]:
+        async for item in _graph_events(graph, graph_input, config, trace_id):
+            yield item
+
+    if deadline is None or deadline <= 0:
+        async for item in consume():
+            yield item
+        return
+    try:
+        async with asyncio.timeout(deadline):
+            async for item in consume():
+                yield item
+    except TimeoutError:
+        yield {"event": "error", "data": {"message": SEARCH_TIMEOUT_MESSAGE}}
+
+
+async def _graph_events(graph, graph_input: dict, config: dict, trace_id: str) -> AsyncIterator[dict]:
     started: dict[str, float] = {}
     async for event in graph.astream_events(graph_input, config, version="v2"):
         metadata = event.get("metadata") or {}
@@ -116,6 +145,11 @@ async def stream_graph(graph, graph_input: dict, config: dict) -> AsyncIterator[
                 yield {"event": "token", "data": {"text": text}}
         elif kind == "on_custom_event" and event.get("name") == "replace":
             yield {"event": "replace", "data": {"text": (event.get("data") or {}).get("text") or ""}}
+        elif kind == "on_custom_event" and event.get("name") == "citations":
+            yield {
+                "event": "citations",
+                "data": {"citations": (event.get("data") or {}).get("citations") or []},
+            }
         elif kind == "on_custom_event" and event.get("name") == "error":
             message = (event.get("data") or {}).get("message") or "Search failed"
             yield {"event": "error", "data": {"message": message}}
