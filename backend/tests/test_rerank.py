@@ -5,7 +5,7 @@ import asyncio
 from cohere.errors import TooManyRequestsError
 
 from app.config import Settings
-from app.rerank import _with_tables, document_for_rerank, rerank_hits
+from app.rerank import _with_kept, document_for_rerank, rerank_hits
 
 
 def hits():
@@ -135,6 +135,6 @@ def test_tables_stay_in_the_final_set():
         {"chunk_id": "b", "chunk_type": "section", "text": "more"},
     ]
     table = {"chunk_id": "t", "chunk_type": "table", "text": "24.5 21.8 11.02"}
-    kept = _with_tables(prose, prose + [table], 2)
+    kept = _with_kept(prose, prose + [table], 2)
     assert any(hit["chunk_id"] == "t" for hit in kept)
     assert len(kept) == 2

@@ -47,6 +47,7 @@ export function App() {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [companyId, setCompanyId] = useState("");
   const [users, setUsers] = useState<User[]>([]);
+  const [usersCompanyId, setUsersCompanyId] = useState("");
   const [userId, setUserId] = useState("");
   const [desk, setDesk] = useState<Desk | null>(null);
   const [repFilter, setRepFilter] = useState("");
@@ -79,11 +80,13 @@ export function App() {
   useEffect(() => {
     if (!companyId) {
       setUsers([]);
+      setUsersCompanyId("");
       setUserId("");
       return;
     }
     let cancelled = false;
     setRepFilter("");
+    setUsersCompanyId("");
     setUserId("");
     setDesk(null);
     getUsers(companyId)
@@ -91,6 +94,7 @@ export function App() {
         if (cancelled) return;
         const list = sortReps(rows);
         setUsers(list);
+        setUsersCompanyId(companyId);
         const first = firstRepWithPlays(list);
         setAnswer("");
         setCitations([]);
@@ -118,7 +122,7 @@ export function App() {
   }, [userId]);
 
   useEffect(() => {
-    if (!companyId || !userId) {
+    if (!companyId || !userId || usersCompanyId !== companyId) {
       setDesk(null);
       return;
     }
@@ -137,7 +141,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [companyId, userId, users]);
+  }, [companyId, userId, users, usersCompanyId]);
 
   const user = useMemo(() => users.find((item) => item.id === userId), [users, userId]);
   const visibleReps = useMemo(

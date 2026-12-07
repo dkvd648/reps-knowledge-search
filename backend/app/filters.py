@@ -52,12 +52,17 @@ def build_search_filter(
             models.FieldCondition(key="products", match=models.MatchAny(any=[brand]))
         )
 
-    private_branch = models.Filter(
-        must=[
-            models.FieldCondition(key="visibility", match=models.MatchValue(value="private")),
-            models.FieldCondition(key="owner_user_id", match=models.MatchValue(value=scope.user_id)),
-        ]
-    )
+    private_must: list[models.FieldCondition | models.Filter] = [
+        models.FieldCondition(key="visibility", match=models.MatchValue(value="private")),
+        models.FieldCondition(key="owner_user_id", match=models.MatchValue(value=scope.user_id)),
+    ]
+    # Own submissions are tagged with the play's product. A K-Stream question
+    # must not be answered from a GridMaster pitch the same person recorded.
+    if brand and brand != BRAND_UNSPECIFIED and intent != INTENT_KNOWLEDGE:
+        private_must.append(
+            models.FieldCondition(key="products", match=models.MatchAny(any=[brand]))
+        )
+    private_branch = models.Filter(must=private_must)
     access = models.Filter(should=[models.Filter(must=shared_must), private_branch])
 
     must: list[models.Condition] = [
@@ -66,9 +71,9 @@ def build_search_filter(
     ]
     if brand and brand != BRAND_UNSPECIFIED and intent == INTENT_KNOWLEDGE:
         must.append(models.FieldCondition(key="products", match=models.MatchAny(any=[brand])))
-    if intent == INTENT_HISTORY:
-        must.append(models.FieldCondition(key="visibility", match=models.MatchValue(value="private")))
-    elif intent == INTENT_KNOWLEDGE:
+    # History keeps the rep's own submission for that product and, when a product
+    # was named, the assigned shared transcript of that same product.
+    if intent == INTENT_KNOWLEDGE:
         must.append(models.FieldCondition(key="visibility", match=models.MatchValue(value="shared")))
     return models.Filter(must=must)
 

@@ -27,27 +27,19 @@ cd frontend && npm ci && npm run build
 EVAL_BASE_URL=http://localhost:8000 make eval
 ```
 
-`make eval` writes `eval/results.md`. The citation hit rate and latency table below is left blank until a live run fills it.
+`make eval` writes `eval/results.md`.
 
 | Mode | Citation hit rate | p50 total (ms) | p95 total (ms) | p50 rerank (ms) | p95 rerank (ms) |
 | --- | --- | --- | --- | --- | --- |
-| Rerank on | 0.86 | 11360 | 27025 |  |  |
-| Rerank off | 0.86 | 10208 | 24542 |  |  |
+| Rerank on | 1.00 | 11057 | 83840 |  |  |
+| Rerank off | 1.00 | 9947 | 31290 |  |  |
 
-Live eval on `cd799be`, before the routing and product-filter follow-up, passed 11 of 14. Remaining misses from that run:
+Live results on `1f8e3ba`, before the entity-check follow-up: eval 13 of 14, smoke 11 of 13, tenant isolation 6 of 6. Hit rate is 1.00 with rerank on and off. p95 is inflated by case 4.0, which ran about 198 seconds with rerank on. Remaining misses:
 
-- 2.1 cross-company GridMaster returned the boundary sentence. It should be "No results found."
-- 3.2 rack comparison had no GridMaster citation and omitted 24.5, 21.8, and 11.02.
-- 4.0 Vax-Alpha returned the boundary sentence. It should be "I cannot find any specific information in your assigned materials regarding this query."
+- Eval 4.0 and smoke 13. Vax-Alpha mortality was answered with Amproxin figures. It should be "I cannot find any specific information in your assigned materials regarding this query."
+- Smoke 4. "What temperature did I state for K-Stream?" missed 22 and a K-Stream citation. Daphne is assigned GridMaster only; Miles stated the 22° line and is assigned the K-Stream play.
 
-Smoke passed 9 of 13. Remaining misses:
-
-- 4. K-Stream's 22° was answered with GridMaster's 21.8°C.
-- 7. The same rack comparison, no citation and the three figures missing.
-- 8. The action question returned "No results found."
-- 10. Cross-company GridMaster returned the boundary sentence instead of "No results found."
-
-Other-tenant, unassigned, and peer-submission requests are "No results found." A company fact with nothing retrieved is the cannot-find sentence. Only a question that is not about sales or product knowledge is the boundary sentence.
+Other-tenant, unassigned, and peer-submission requests are "No results found." A company fact whose retrieved sources are about a different product is the cannot-find sentence. Only a question that is not about sales or product knowledge is the boundary sentence.
 
 ## Architecture
 
