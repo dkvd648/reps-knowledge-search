@@ -12,7 +12,7 @@ The brief is implemented as a searchable, cited, multi-tenant demo. These cuts k
 
 **Rerank is one vendor call plus one fallback.** There is no in-process cross-encoder and no retry loop on Cohere 429.
 
-**Live eval, commit cd799be.** Rerank on: citation hit rate 0.86, p50 13,882 ms, p95 36,403 ms, rerank p50 186 ms, p95 267 ms. Rerank off: hit rate 0.86, p50 15,368 ms, p95 28,003 ms. Overall 10 of 14. Known misses: 2.3 omitted "94"; 3.2 had no citation hit and omitted 24.5, 21.8, and 11.02. Two further eval misses were not named. Smoke 9 of 13. Known smoke misses: K-Stream's 22° was answered with GridMaster's 21.8°C; the comparison said the baseline was absent; an action question returned "No results found." Tenant isolation 5 of 6; the failing case was not named.
+**Live eval before the follow-up, still on `cd799be` measurements refreshed after `76e9244`.** Rerank on: hit rate 0.86, p50 11,360 ms, p95 27,025 ms. Rerank off: p50 10,208 ms, p95 24,542 ms. Eval 11 of 14. Remaining misses: 2.1 returned the boundary sentence instead of "No results found."; 3.2 had no citation and omitted 24.5, 21.8, and 11.02; 4.0 returned the boundary sentence instead of the cannot-find sentence. Smoke 9 of 13. Remaining misses: 4 (K-Stream 22° answered as GridMaster 21.8°C), 7 (same rack comparison), 8 (action question returned "No results found."), 10 (cross-company returned the boundary sentence).
 
 **Body limit and rate limit are coarse.** The body limit trusts `Content-Length`. The rate limit is two minute buckets in Postgres, not a row per request. Both are enough to stop a trivial flood. A finer window would matter under sustained concurrent abuse.
 

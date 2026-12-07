@@ -497,6 +497,10 @@ def build_query_graph(deps: Any, checkpointer=None):
 
 def _guard_target(state: QueryState) -> str:
     decision = state.get("decision") or {}
+    # Another tenant or an unassigned play is "No results found.", even if the
+    # tier label also says boundary. Boundary is only for non-sales questions.
+    if decision.get("unauthorized"):
+        return "retrieve"
     if decision.get("tier") == TIER_BOUNDARY:
         return "refuse"
     return "retrieve"

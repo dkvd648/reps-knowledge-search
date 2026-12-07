@@ -84,6 +84,8 @@ export function App() {
     }
     let cancelled = false;
     setRepFilter("");
+    setUserId("");
+    setDesk(null);
     getUsers(companyId)
       .then((rows) => {
         if (cancelled) return;
@@ -120,6 +122,10 @@ export function App() {
       setDesk(null);
       return;
     }
+    if (!users.some((person) => person.id === userId)) {
+      setDesk(null);
+      return;
+    }
     let cancelled = false;
     getDesk(companyId, userId)
       .then((next) => {
@@ -131,7 +137,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [companyId, userId]);
+  }, [companyId, userId, users]);
 
   const user = useMemo(() => users.find((item) => item.id === userId), [users, userId]);
   const visibleReps = useMemo(

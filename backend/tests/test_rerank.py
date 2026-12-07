@@ -5,7 +5,7 @@ import asyncio
 from cohere.errors import TooManyRequestsError
 
 from app.config import Settings
-from app.rerank import document_for_rerank, rerank_hits
+from app.rerank import _with_tables, document_for_rerank, rerank_hits
 
 
 def hits():
@@ -127,3 +127,14 @@ async def test_timeout_uses_gemini_then_preserves_order_if_gemini_fails():
     assert preserved.path == "fused"
     assert [hit["n"] for hit in preserved.hits] == [1, 2]
     assert "timeout" in (preserved.error or "")
+
+
+def test_tables_stay_in_the_final_set():
+    prose = [
+        {"chunk_id": "a", "chunk_type": "section", "text": "intro"},
+        {"chunk_id": "b", "chunk_type": "section", "text": "more"},
+    ]
+    table = {"chunk_id": "t", "chunk_type": "table", "text": "24.5 21.8 11.02"}
+    kept = _with_tables(prose, prose + [table], 2)
+    assert any(hit["chunk_id"] == "t" for hit in kept)
+    assert len(kept) == 2

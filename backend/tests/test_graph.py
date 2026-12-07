@@ -181,6 +181,13 @@ async def _run(decision, retriever, chat, thread, **setting_overrides):
     )
 
 
+def test_unauthorized_is_not_treated_as_out_of_scope():
+    from app.graphs.query_graph import _guard_target
+
+    assert _guard_target({"decision": {"tier": "boundary", "unauthorized": True}}) == "retrieve"
+    assert _guard_target({"decision": {"tier": "boundary", "unauthorized": False}}) == "refuse"
+
+
 async def test_boundary_does_not_retrieve():
     retriever = FakeRetriever()
     result = await _run(FakeJev(JevResponse("boundary", intent="none")), retriever, FakeChat(), "boundary")

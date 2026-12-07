@@ -17,7 +17,7 @@ class SingleInputEmbeddings(GoogleGenerativeAIEmbeddings):
         return super().embed_documents(list(texts), **kwargs)
 
 
-def build_chat(settings: Settings | None = None, *, temperature: float = 0.2) -> ChatGoogleGenerativeAI:
+def build_chat(settings: Settings | None = None, *, temperature: float = 0) -> ChatGoogleGenerativeAI:
     settings = settings or get_settings()
     return ChatGoogleGenerativeAI(
         model=settings.gemini_model,
