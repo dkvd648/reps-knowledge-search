@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     ingest_on_startup: bool = False
     rate_limit_per_minute: int = 60
     search_rate_limit_per_minute: int = 20
+    max_body_bytes: int = 1_048_576
+    llm_timeout_seconds: float = 30.0
+    qdrant_timeout_seconds: float = 20.0
     log_level: str = "INFO"
 
     retrieval_prefetch_limit: int = 50

@@ -4,7 +4,7 @@ import logging
 import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,10 +22,10 @@ from app.logging_config import setup_logging, trace_id_var
 from app.models import AnswerFeedback, SearchTrace
 from app.qdrant_store import QdrantStore
 from app.rate_limit import rejection
-from app.security import SecurityHeadersMiddleware
+from app.security import BodyLimitMiddleware, SecurityHeadersMiddleware
 from app.retrieval import HybridSearch
 from app.schemas import FeedbackIn, SearchIn
-from app.scope import ScopeError, scope_to_dict
+from app.scope import ScopeError, require_company, scope_to_dict
 from app.stream import sse, stream_graph
 
 log = logging.getLogger(__name__)
@@ -55,7 +55,11 @@ async def lifespan(app: FastAPI):
         from app.decision import GeminiFallback
         from app.vectorstore import build_vector_store
 
-        sync_client = QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key or None, timeout=30)
+        sync_client = QdrantClient(
+            url=settings.qdrant_url,
+            api_key=settings.qdrant_api_key or None,
+            timeout=settings.qdrant_timeout_seconds,
+        )
         store = build_vector_store(
             sync_client,
             build_embeddings(settings),
@@ -126,8 +130,18 @@ async def trace_and_limit(request: Request, call_next):
     return response
 
 
+@app.exception_handler(Exception)
+async def unhandled_error(request: Request, exc: Exception):
+    log.exception("unhandled error", extra={"event": "error"})
+    return JSONResponse(
+        {"detail": "Something went wrong.", "trace_id": trace_id_var.get()},
+        status_code=500,
+    )
+
+
 # Outermost, so 429s and streamed search responses both receive the headers.
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_body_bytes)
 
 
 @app.get("/health")
@@ -161,12 +175,19 @@ async def companies(session: AsyncSession = Depends(get_db)):
 
 
 @app.get("/api/companies/{company_id}/users")
-async def company_users(company_id: str, session: AsyncSession = Depends(get_db)):
+async def company_users(
+    company_id: str = Path(min_length=1, max_length=64),
+    session: AsyncSession = Depends(get_db),
+):
     return await list_users(session, company_id)
 
 
 @app.get("/api/companies/{company_id}/users/{user_id}/desk")
-async def user_desk(company_id: str, user_id: str, session: AsyncSession = Depends(get_db)):
+async def user_desk(
+    company_id: str = Path(min_length=1, max_length=64),
+    user_id: str = Path(min_length=1, max_length=64),
+    session: AsyncSession = Depends(get_db),
+):
     desk = await load_desk(session, company_id, user_id)
     if desk is None:
         raise HTTPException(404, "User not found")
@@ -174,7 +195,10 @@ async def user_desk(company_id: str, user_id: str, session: AsyncSession = Depen
 
 
 @app.get("/api/users/by-username/{username}")
-async def user_by_username(username: str, session: AsyncSession = Depends(get_db)):
+async def user_by_username(
+    username: str = Path(min_length=1, max_length=200),
+    session: AsyncSession = Depends(get_db),
+):
     try:
         scope = await load_scope_by_username(session, username)
     except ScopeError as exc:
@@ -195,6 +219,7 @@ def _thread_id(raw: str | None) -> str:
 async def search(body: SearchIn, session: AsyncSession = Depends(get_db)):
     try:
         scope = await load_scope(session, body.user_id)
+        require_company(scope, body.company_id)
     except ScopeError as exc:
         raise HTTPException(exc.status_code, exc.detail) from exc
     thread_id = _thread_id(body.thread_id)
@@ -239,9 +264,19 @@ async def search(body: SearchIn, session: AsyncSession = Depends(get_db)):
 
 
 @app.get("/api/traces/{trace_id}")
-async def get_trace(trace_id: str, user_id: str, session: AsyncSession = Depends(get_db)):
+async def get_trace(
+    trace_id: str = Path(min_length=1, max_length=64),
+    user_id: str = Query(min_length=1, max_length=64),
+    company_id: str = Query(min_length=1, max_length=64),
+    session: AsyncSession = Depends(get_db),
+):
+    try:
+        scope = await load_scope(session, user_id)
+        require_company(scope, company_id)
+    except ScopeError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
     row = await session.get(SearchTrace, trace_id)
-    if row is None or row.user_id != user_id:
+    if row is None or row.user_id != scope.user_id or row.company_id != scope.company_id:
         raise HTTPException(404, "Trace not found")
     return {"trace_id": row.id, "query": row.query, "events": row.events}
 
@@ -250,8 +285,13 @@ async def get_trace(trace_id: str, user_id: str, session: AsyncSession = Depends
 async def feedback(body: FeedbackIn, session: AsyncSession = Depends(get_db)):
     if body.vote not in {"up", "down"}:
         raise HTTPException(400, "Vote must be up or down")
+    try:
+        scope = await load_scope(session, body.user_id)
+        require_company(scope, body.company_id)
+    except ScopeError as exc:
+        raise HTTPException(exc.status_code, exc.detail) from exc
     row = await session.get(SearchTrace, body.trace_id)
-    if row is None or row.user_id != body.user_id:
+    if row is None or row.user_id != scope.user_id or row.company_id != scope.company_id:
         raise HTTPException(404, "Trace not found")
     session.add(
         AnswerFeedback(trace_id=body.trace_id, user_id=body.user_id, vote=body.vote, correction=body.correction)

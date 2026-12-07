@@ -29,9 +29,37 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False)
 
 
+class RedactSecrets(logging.Filter):
+    """Drop configured secret values if they ever reach a log line. No pattern matching."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            from app.config import get_settings
+
+            settings = get_settings()
+        except Exception:
+            return True
+        secrets = [
+            settings.gemini_api_key,
+            settings.typesafe_api_key,
+            settings.cohere_api_key,
+            settings.qdrant_api_key,
+        ]
+        message = record.getMessage()
+        redacted = message
+        for secret in secrets:
+            if secret and secret in redacted:
+                redacted = redacted.replace(secret, "[redacted]")
+        if redacted != message:
+            record.msg = redacted
+            record.args = ()
+        return True
+
+
 def setup_logging(level: str) -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter())
+    handler.addFilter(RedactSecrets())
     root = logging.getLogger()
     root.handlers.clear()
     root.addHandler(handler)

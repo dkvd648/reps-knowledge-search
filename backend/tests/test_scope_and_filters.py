@@ -61,10 +61,18 @@ def test_cross_company_assignment_is_dropped():
 
 def test_client_cannot_send_scope():
     parsed = SearchIn.model_validate(
-        {"user_id": "user-1", "query": "dosage", "play_ids": ["play-other"], "company_id": "comp-other"}
+        {
+            "user_id": "user-1",
+            "company_id": "comp-veldra-001",
+            "query": "dosage",
+            "play_ids": ["play-other"],
+            "owner_user_id": "someone-else",
+        }
     )
     assert parsed.user_id == "user-1"
+    assert parsed.company_id == "comp-veldra-001"
     assert not hasattr(parsed, "play_ids")
+    assert not hasattr(parsed, "owner_user_id")
 
 
 def _matches(condition, payload) -> bool:

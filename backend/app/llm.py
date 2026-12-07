@@ -24,6 +24,7 @@ def build_chat(settings: Settings | None = None, *, temperature: float = 0.2) ->
         google_api_key=settings.gemini_api_key or None,
         temperature=temperature,
         max_output_tokens=2048,
+        timeout=settings.llm_timeout_seconds,
     )
 
 
