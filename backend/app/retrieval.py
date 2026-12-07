@@ -54,9 +54,19 @@ class HybridSearch:
         self.store = store
         self.settings = settings or get_settings()
 
-    async def search(self, scope: UserScope, query: str, *, brand: str | None, intent: str) -> Retrieval:
-        summary = filter_summary(scope, brand=brand, intent=intent)
-        query_filter = build_search_filter(scope, brand=brand, intent=intent)
+    async def search(
+        self,
+        scope: UserScope,
+        query: str,
+        *,
+        brand: str | None,
+        intent: str,
+        explicit_product: bool = True,
+    ) -> Retrieval:
+        summary = filter_summary(scope, brand=brand, intent=intent, explicit_product=explicit_product)
+        query_filter = build_search_filter(
+            scope, brand=brand, intent=intent, explicit_product=explicit_product
+        )
         text = retrieval_text(query, brand)
         started = time.perf_counter()
 

@@ -79,11 +79,20 @@ def _matches(condition, payload) -> bool:
     if isinstance(condition, models.Filter):
         if condition.must and not all(_matches(item, payload) for item in condition.must):
             return False
-        if condition.should and not any(_matches(item, payload) for item in condition.should):
+        if condition.min_should is not None:
+            matched = sum(1 for item in condition.min_should.conditions if _matches(item, payload))
+            if matched < condition.min_should.min_count:
+                return False
+        elif condition.should and not any(_matches(item, payload) for item in condition.should):
             return False
         if condition.must_not and any(_matches(item, payload) for item in condition.must_not):
             return False
         return True
+    if isinstance(condition, models.IsEmptyCondition):
+        value = payload.get(condition.is_empty.key, "missing")
+        return value in ([], "", {})
+    if isinstance(condition, models.IsNullCondition):
+        return condition.is_null.key not in payload or payload.get(condition.is_null.key) is None
     match = condition.match
     value = payload.get(condition.key)
     if isinstance(match, models.MatchValue):
@@ -232,6 +241,43 @@ def test_comparison_keeps_the_rep_submission_when_a_brand_is_set():
             "products": ["GridMaster"],
         },
     )
+
+
+def test_category_question_keeps_own_submissions_without_a_product_filter():
+    """Smoke 3 / eval 2.3: antibiotics is a category, so Aaron's pitch is not product-filtered."""
+    scope = _scope()
+    query_filter = build_search_filter(
+        scope, brand="Amproxin", intent=INTENT_HISTORY, explicit_product=False
+    )
+    own = {
+        "company_id": "comp-veldra-001",
+        "visibility": "private",
+        "owner_user_id": "user-1",
+    }
+    assert _matches(query_filter, {**own, "products": []})
+    assert _matches(query_filter, own)
+    assert _matches(query_filter, {**own, "products": ["Zaloric"]})
+    assert not _matches(
+        query_filter,
+        {**own, "owner_user_id": "someone-else", "products": []},
+    )
+
+
+def test_named_product_keeps_untagged_submissions_and_drops_a_different_product():
+    """K-Stream still excludes a GridMaster pitch, and a submission with no product tag stays."""
+    scope = _scope()
+    query_filter = build_search_filter(
+        scope, brand="K-Stream", intent=INTENT_HISTORY, explicit_product=True
+    )
+    own = {
+        "company_id": "comp-veldra-001",
+        "visibility": "private",
+        "owner_user_id": "user-1",
+    }
+    assert _matches(query_filter, {**own, "products": ["K-Stream"]})
+    assert _matches(query_filter, {**own, "products": []})
+    assert _matches(query_filter, own)
+    assert not _matches(query_filter, {**own, "products": ["GridMaster"]})
 
 
 def test_filter_always_carries_company():

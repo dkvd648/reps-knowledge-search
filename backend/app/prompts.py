@@ -105,9 +105,13 @@ VERIFY_SCHEMA = {
         "covers_asked_entity": {
             "type": "boolean",
             "description": (
-                "True only if the sources are about the product or entity the question asks for. "
-                "False when they are about a different product, even if the answer quotes them accurately. "
-                "A question about Vax-Alpha is false when every source is about Amproxin."
+                "True when the sources are about the product or entity the question names, "
+                "or about a product in the category the question names. "
+                "A category match counts: antibiotics covers Amproxin, and the rep's own pitch about that product covers the question. "
+                "False when the question names a specific product or entity that the sources are not about, "
+                "even if the answer quotes those sources accurately. "
+                "A question about Vax-Alpha is false when every source is about Amproxin. "
+                "A different named product, such as GridMaster answering a K-Stream question, is false."
             ),
         },
         "used_citations": {"type": "array", "items": {"type": "integer"}},
