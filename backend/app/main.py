@@ -237,7 +237,12 @@ async def search(body: SearchIn, session: AsyncSession = Depends(get_db)):
     async def generate(trace_id: str = current_trace):
         token = trace_id_var.set(trace_id)
         try:
-            async for event in stream_graph(app.state.graph, graph_input, config):
+            async for event in stream_graph(
+                app.state.graph,
+                graph_input,
+                config,
+                deadline=settings.request_timeout_seconds,
+            ):
                 if event["event"] == "trace":
                     trace_events.append(event["data"])
                 yield sse(event["event"], event["data"])

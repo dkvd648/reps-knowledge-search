@@ -22,6 +22,7 @@ from app.guardrails import (
     BOUNDARY_MESSAGE,
     NO_RESULTS_MESSAGE,
     PROPRIETARY_MESSAGE,
+    SEARCH_TIMEOUT_MESSAGE,
     TIER_BOUNDARY,
     TIER_GENERAL,
 )
@@ -118,6 +119,22 @@ async def _stream_model(chat, messages, config: RunnableConfig) -> str:
                 elif isinstance(item, dict) and item.get("text"):
                     parts.append(str(item["text"]))
     return "".join(parts)
+
+
+def _coverage_model(chat):
+    """Structured coverage checks stay at temperature 0 even if the answer model changes."""
+    if hasattr(chat, "model_copy"):
+        return chat.model_copy(update={"temperature": 0})
+    return chat
+
+
+def _verdict_dict(verdict) -> dict:
+    if isinstance(verdict, dict):
+        return verdict
+    if hasattr(verdict, "model_dump"):
+        dumped = verdict.model_dump()
+        return dumped if isinstance(dumped, dict) else {}
+    return {}
 
 
 def build_query_graph(deps: Any, checkpointer=None):
@@ -266,10 +283,16 @@ def build_query_graph(deps: Any, checkpointer=None):
             return await _stream_model(chat, messages, config)
 
         try:
-            body, _used = await generate_with_backoff(
-                stream_once,
-                fallback_model=settings.gemini_fallback_model,
+            body, _used = await asyncio.wait_for(
+                generate_with_backoff(
+                    stream_once,
+                    fallback_model=settings.gemini_fallback_model,
+                ),
+                timeout=settings.stream_timeout_seconds,
             )
+        except TimeoutError:
+            await adispatch_error(config, SEARCH_TIMEOUT_MESSAGE)
+            return {"error": SEARCH_TIMEOUT_MESSAGE, "route": route}
         except GeminiQuotaError as exc:
             await adispatch_error(config, exc.message)
             return {"error": exc.message, "route": route}
@@ -318,26 +341,7 @@ def build_query_graph(deps: Any, checkpointer=None):
                 "messages": messages,
             }
 
-        if deps.chat is None:
-            return {"citations": hits}
-        structured = deps.chat.with_structured_output(VERIFY_SCHEMA)
-        try:
-            verdict = await asyncio.wait_for(
-                structured.ainvoke(
-                    "Sources:\n"
-                    + source_block(hits)
-                    + "\n\nAnswer:\n"
-                    + answer
-                    + "\n\nDo these sources cover the product or entity asked about, "
-                    + "and does the answer use them without mixing in a different product?"
-                ),
-                timeout=settings.llm_timeout_seconds,
-            )
-        except Exception:
-            return {"citations": hits}
-        grounded = bool(verdict.get("grounded")) if isinstance(verdict, dict) else True
-        covers = verdict.get("covers_asked_entity") if isinstance(verdict, dict) else None
-        if covers is False:
+        async def cannot_find() -> dict:
             replacement_id = uuid.uuid4().hex
             messages: list[Any] = []
             if state.get("answer_message_id"):
@@ -346,6 +350,7 @@ def build_query_graph(deps: Any, checkpointer=None):
                 messages.append(RemoveMessage(id=state["answer_message_id"]))
             messages.append(AIMessage(content=PROPRIETARY_MESSAGE, id=replacement_id))
             await adispatch_replace(config, PROPRIETARY_MESSAGE)
+            await adispatch_citations(config, [])
             return {
                 "answer": PROPRIETARY_MESSAGE,
                 "route": "proprietary",
@@ -353,28 +358,58 @@ def build_query_graph(deps: Any, checkpointer=None):
                 "answer_message_id": replacement_id,
                 "messages": messages,
             }
-        answered = verdict.get("answers_from_sources") if isinstance(verdict, dict) else None
+
+        if deps.chat is None or not hits:
+            return {"citations": hits}
+        # Temperature 0 and json_schema, including when the streamed answer already
+        # quoted a different product. One retry, then stop.
+        verifier = _coverage_model(deps.chat)
+        try:
+            structured = verifier.with_structured_output(VERIFY_SCHEMA, method="json_schema")
+        except TypeError:
+            structured = verifier.with_structured_output(VERIFY_SCHEMA)
+        prompt = (
+            "Question:\n"
+            + (state.get("query") or "")
+            + "\n\nSources:\n"
+            + source_block(hits)
+            + "\n\nAnswer:\n"
+            + answer
+            + "\n\nSet covers_asked_entity to false when the sources are about a different "
+            + "product or entity than the question. Quoting those sources accurately does not "
+            + "mean they cover the question."
+        )
+        verdict = None
+        for _attempt in range(2):
+            try:
+                verdict = await asyncio.wait_for(
+                    structured.ainvoke(prompt),
+                    timeout=settings.llm_timeout_seconds,
+                )
+                break
+            except Exception:
+                verdict = None
+        parsed = _verdict_dict(verdict)
+        if not parsed:
+            # Do not turn a cannot-find sentence into snippets from a different product.
+            if answer.strip() == PROPRIETARY_MESSAGE:
+                return await cannot_find()
+            return {"citations": hits}
+        grounded = bool(parsed.get("grounded"))
+        covers = parsed.get("covers_asked_entity")
+        if covers is False:
+            return await cannot_find()
+        answered = parsed.get("answers_from_sources")
         if answered is None:
             answered = grounded
-        if hits and (answer.strip() == PROPRIETARY_MESSAGE or not answered):
+        # Rewrite only after the sources are confirmed to be about the asked entity.
+        if covers is True and (answer.strip() == PROPRIETARY_MESSAGE or not answered):
             return await rewrite_from_hits()
+        if answer.strip() == PROPRIETARY_MESSAGE:
+            return await cannot_find()
         if grounded:
             return {"citations": hits}
-        replacement_id = uuid.uuid4().hex
-        messages: list[Any] = []
-        if state.get("answer_message_id"):
-            from langchain_core.messages import RemoveMessage
-
-            messages.append(RemoveMessage(id=state["answer_message_id"]))
-        messages.append(AIMessage(content=PROPRIETARY_MESSAGE, id=replacement_id))
-        await adispatch_replace(config, PROPRIETARY_MESSAGE)
-        return {
-            "answer": PROPRIETARY_MESSAGE,
-            "route": "proprietary",
-            "citations": [],
-            "answer_message_id": replacement_id,
-            "messages": messages,
-        }
+        return await cannot_find()
 
     async def suggest_actions(state: QueryState) -> dict:
         scope = scope_from_dict(state["scope"])
@@ -480,7 +515,8 @@ def build_query_graph(deps: Any, checkpointer=None):
     def after_generate(state: QueryState) -> str:
         if state.get("error"):
             return "fail"
-        if state.get("route") == "grounded":
+        # Every retrieved answer is checked, including the path smoke uses.
+        if state.get("hits"):
             return "cite_and_verify"
         return "suggest_actions"
 
@@ -533,6 +569,12 @@ async def adispatch_replace(config: RunnableConfig, text: str) -> None:
     from langchain_core.callbacks import adispatch_custom_event
 
     await adispatch_custom_event("replace", {"text": text}, config=config)
+
+
+async def adispatch_citations(config: RunnableConfig, citations: list) -> None:
+    from langchain_core.callbacks import adispatch_custom_event
+
+    await adispatch_custom_event("citations", {"citations": citations}, config=config)
 
 
 async def adispatch_error(config: RunnableConfig, message: str) -> None:

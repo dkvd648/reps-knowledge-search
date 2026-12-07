@@ -17,6 +17,9 @@ PROPRIETARY_MESSAGE = "I cannot find any specific information in your assigned m
 # Unauthorized or empty scoped retrieval for an access attempt (cases 2.1–2.3).
 NO_RESULTS_MESSAGE = "No results found."
 
+# Operational deadline. Not a section 4 refusal.
+SEARCH_TIMEOUT_MESSAGE = "The search took too long. Please try again."
+
 TIER_BOUNDARY = "boundary"
 TIER_GENERAL = "general_professional"
 TIER_COMPANY = "company_specific"
