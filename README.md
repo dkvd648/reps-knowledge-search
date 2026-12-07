@@ -4,6 +4,36 @@ A multi-tenant search engine for Reps. A rep asks a question. The service answer
 
 How tenant isolation, authorization, prompt injection, rate limits, headers, secrets, and the Docker image are enforced is written in [SECURITY.md](SECURITY.md).
 
+**Live API:** [https://reps-search-api.onrender.com](https://reps-search-api.onrender.com) (`/health`, `/api/companies`). The UI is the Vercel project built from `frontend/`, with `VITE_API_URL` set to that origin. A demo walkthrough is: pick a company, pick a rep who has plays, ask from a play card, and read the streamed answer beside its citations.
+
+| Doc | What it answers |
+| --- | --- |
+| [docs/DESIGN.md](docs/DESIGN.md) | Ingestion, chunking, retrieval, rerank, routing, the graph, checkpoints, streaming, citations, and why |
+| [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md) | Every assumption, with the reason |
+| [docs/SCOPE.md](docs/SCOPE.md) | What was cut, and what more time would add |
+| [SECURITY.md](SECURITY.md) | Threat model and where each control lives |
+
+## Quick start
+
+```bash
+docker compose up --build
+```
+
+Postgres, Qdrant 1.20, the API on port 8000, a one-shot ingest, and the UI on port 8080. Copy `.env.example` to `.env` and set `GEMINI_API_KEY` before vectors are embedded. Without that key, ingest loads Postgres only.
+
+```bash
+make test
+cd frontend && npm ci && npm run build
+EVAL_BASE_URL=http://localhost:8000 make eval
+```
+
+`make eval` writes `eval/results.md`. The citation hit rate and latency table below is left blank until a live run fills it.
+
+| Mode | Citation hit rate | p50 total (ms) | p95 total (ms) | p50 rerank (ms) | p95 rerank (ms) |
+| --- | --- | --- | --- | --- | --- |
+| Rerank on | pending live run |  |  |  |  |
+| Rerank off | pending live run |  |  |  |  |
+
 ## Architecture
 
 ```mermaid
@@ -66,7 +96,7 @@ Guardrail strings are constants and match section 4 of the spec:
 
 ## Scope and isolation
 
-The client sends a user id and a query. It does not send company ids or play ids; extra fields are ignored. The server loads the user, drops inactive users, and keeps only assignments whose play belongs to that user’s company.
+The client sends a user id, the company it selected, and a query. Play ids and owner ids are ignored. The server loads the user, rejects an inactive user, and rejects a company id that is not that user's company. It keeps only assignments whose play belongs to that company.
 
 Every Qdrant query is filtered before scoring:
 
