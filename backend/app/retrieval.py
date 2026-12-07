@@ -98,6 +98,7 @@ def hit_public(hit: Hit, number: int) -> dict:
         "start_sec": payload.get("start_sec"),
         "end_sec": payload.get("end_sec"),
         "timestamp_label": payload.get("timestamp_label"),
+        "speaker": payload.get("speaker"),
         "citation_label": payload.get("citation_label"),
         "snippet": snippet(str(payload.get("text") or "")),
         "text": payload.get("text") or "",

@@ -18,7 +18,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import TypedDict
 
-from app.catalog import THUMBNAILS, merge_labels, products_for_file, products_for_play
+from app.catalog import merge_labels, products_for_file, products_for_play, thumbnail_path
 from app.chunk_docs import enrich_documents
 from app.config import get_settings
 from app.db import dispose_db, get_session_factory, init_db
@@ -122,8 +122,7 @@ def parse_dataset(data_dir: Path) -> tuple[dict[str, list[dict]], list[Document]
             products_for_play(play["id"]) if play else [],
         )
         raw_name = raw_source_name(raw_names, asset["file_name"])
-        thumb = THUMBNAILS.get(asset["file_name"])
-        thumb_url = f"/files/raw/{thumb}" if thumb and thumb in raw_names else None
+        thumb_url = thumbnail_path(asset["file_name"])
         title = (rep or {}).get("prompt_title") or file_stem(asset["file_name"])
         contexts[asset["id"]] = {
             "asset_title": title,

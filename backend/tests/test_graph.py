@@ -210,6 +210,57 @@ async def test_empty_company_fact_is_proprietary_message():
     assert result["answer"] == PROPRIETARY_MESSAGE
 
 
+class RefusalChat(FakeChat):
+    def __init__(self, rewrite):
+        super().__init__()
+        self.rewrite = rewrite
+
+    async def astream(self, messages, config=None):
+        yield Chunk(PROPRIETARY_MESSAGE)
+
+    async def ainvoke(self, messages):
+        return AIMessage(content=self.rewrite)
+
+
+def _nuvia_hit():
+    return Hit(
+        0.8,
+        {
+            "text": "Nuvia is the low-dose Lydrenex option for calm focus.",
+            "snippet": "Nuvia is the low-dose Lydrenex option.",
+            "citation_label": "nuvia_lowdose.pdf · Page 1",
+            "asset_title": "Nuvia",
+            "page": 1,
+            "company_id": "comp-veldra-001",
+        },
+    )
+
+
+async def test_refusal_with_citations_is_rewritten():
+    result = await _run(
+        FakeJev(JevResponse("company_specific")),
+        FakeRetriever([_nuvia_hit()]),
+        RefusalChat("Nuvia is a low-dose option for calm focus. [1]"),
+        "rewrite",
+    )
+    assert result["route"] == "grounded"
+    assert result["answer"] != PROPRIETARY_MESSAGE
+    assert "low-dose" in result["answer"]
+    assert result["citations"][0]["asset_title"] == "Nuvia"
+
+
+async def test_repeated_refusal_uses_retrieved_snippets():
+    result = await _run(
+        FakeJev(JevResponse("company_specific")),
+        FakeRetriever([_nuvia_hit()]),
+        RefusalChat(PROPRIETARY_MESSAGE),
+        "extract",
+    )
+    assert result["route"] == "grounded"
+    assert "Nuvia is the low-dose Lydrenex option" in result["answer"]
+    assert result["citations"]
+
+
 async def test_grounded_answer_uses_retrieved_chunks():
     hit = Hit(
         0.8,

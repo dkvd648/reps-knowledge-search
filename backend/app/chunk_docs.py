@@ -20,6 +20,7 @@ def _draft(document: Document) -> ChunkDraft:
         start_sec=meta.get("start_sec"),
         end_sec=meta.get("end_sec"),
         timestamp_label=meta.get("timestamp_label"),
+        speaker=meta.get("speaker"),
         tags=list(meta.get("tags") or []),
     )
 

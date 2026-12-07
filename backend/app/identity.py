@@ -3,7 +3,8 @@
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Company, Play, PlayAssignment, Rep, User
+from app.desk import assemble_desk
+from app.models import Asset, Company, Feedback, Play, PlayAssignment, Rep, Submission, User
 from app.scope import (
     AssignmentView,
     CompanyView,
@@ -87,6 +88,57 @@ async def list_users(session: AsyncSession, company_id: str) -> list[dict]:
         }
         for user in users
     ]
+
+
+async def load_desk(session: AsyncSession, company_id: str, user_id: str) -> dict | None:
+    user = await session.get(User, user_id)
+    if user is None or user.company_id != company_id:
+        return None
+    assignments = (
+        await session.execute(select(PlayAssignment).where(PlayAssignment.user_id == user.id))
+    ).scalars().all()
+    play_ids = {row.play_id for row in assignments}
+    plays = []
+    if play_ids:
+        plays = (
+            await session.execute(select(Play).where(Play.id.in_(play_ids), Play.company_id == company_id))
+        ).scalars().all()
+    allowed = {play.id for play in plays}
+    reps = []
+    if allowed:
+        reps = (
+            await session.execute(select(Rep).where(Rep.play_id.in_(allowed), Rep.company_id == company_id))
+        ).scalars().all()
+    submissions = (
+        await session.execute(
+            select(Submission).where(Submission.user_id == user.id, Submission.company_id == company_id)
+        )
+    ).scalars().all()
+    extra_rep_ids = {row.rep_id for row in submissions if row.rep_id} | {
+        row.source_rep_id for row in submissions if row.source_rep_id
+    }
+    known_rep_ids = {rep.id for rep in reps}
+    missing = extra_rep_ids - known_rep_ids
+    if missing:
+        extra = (
+            await session.execute(select(Rep).where(Rep.id.in_(missing), Rep.company_id == company_id))
+        ).scalars().all()
+        reps = [*reps, *extra]
+    asset_ids = {rep.asset_id for rep in reps if rep.asset_id}
+    assets = []
+    if asset_ids:
+        assets = (
+            await session.execute(select(Asset).where(Asset.id.in_(asset_ids), Asset.company_id == company_id))
+        ).scalars().all()
+    sub_ids = [row.id for row in submissions]
+    feedback_rows = []
+    if sub_ids:
+        feedback_rows = (
+            await session.execute(
+                select(Feedback).where(Feedback.submission_id.in_(sub_ids), Feedback.company_id == company_id)
+            )
+        ).scalars().all()
+    return assemble_desk(user, company_id, assignments, plays, reps, assets, submissions, feedback_rows)
 
 
 async def load_scope(session: AsyncSession, user_id: str) -> UserScope:

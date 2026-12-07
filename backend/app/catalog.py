@@ -107,11 +107,25 @@ FILE_PRODUCTS: dict[str, tuple[str, ...]] = {
     "sentilink_ai_speed.json": ("Sentilink",),
 }
 
+# Asset JSON file name -> frontend WebP. Direct lookup only.
 THUMBNAILS: dict[str, str] = {
-    "sentilink_ai_speed.json": "thumb_sentilink.png",
-    "kstream_v_vorex.json": "thumb_k_stream.png",
-    "hexenon_x_impact_test.json": "thumb_hexenon_x_impact_test.png",
+    "synthetic_sinew_demo.json": "synthetic_sinew_demo.webp",
+    "spinal_bridge_case_study.json": "spinal_bridge_case_study.webp",
+    "hexenon_x_impact_test.json": "hexenon_x_impact_test.webp",
+    "kstream_v_vorex.json": "kstream_v_vorex.webp",
+    "sentilink_ai_speed.json": "sentilink_ai_speed.webp",
+    "neuro_linker_diagram.json": "neuro_linker_diagram.webp",
+    "plating_layering_schema.json": "plating_layering_schema.webp",
 }
+
+
+def thumbnail_path(file_name: str | None) -> str | None:
+    if not file_name:
+        return None
+    image = THUMBNAILS.get(file_name)
+    if not image:
+        return None
+    return f"/media/{image}"
 
 
 def company_products(company_id: str) -> tuple[Product, ...]:

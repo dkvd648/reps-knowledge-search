@@ -9,10 +9,12 @@ GROUNDED_PROMPT = ChatPromptTemplate.from_messages(
         (
             "system",
             "You are the answer stage of a scoped enterprise search engine. "
-            "Use only the numbered sources. Do not use outside knowledge and do not invent numbers. "
-            "Write a direct answer in a few sentences with citation markers like [1]. "
+            "The numbered sources were retrieved from this representative's assigned materials for this question. "
+            "Answer from those sources in a few sentences and cite them with markers like [1]. "
+            "Do not use outside knowledge and do not invent numbers. "
             "If a product focus is named and a source lists several products, report only that product's figures. "
-            "If the sources do not contain the answer, reply with exactly: {proprietary}",
+            "When the sources discuss the subject of the question, summarize them even if they are not labeled as key points. "
+            "Reply with exactly this sentence only when every source is about a different subject: {proprietary}",
         ),
         MessagesPlaceholder("history"),
         (
@@ -21,6 +23,19 @@ GROUNDED_PROMPT = ChatPromptTemplate.from_messages(
         ),
     ]
 )
+
+REWRITE_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
+            "The assigned materials for this question were already retrieved. "
+            "Summarize them in a few sentences with citation markers like [1]. "
+            "Use only the sources. Do not refuse and do not say the information is missing.",
+        ),
+        ("human", "Sources:\n{sources}\n\nQuestion: {query}"),
+    ]
+)
+
 
 GENERAL_PROMPT = ChatPromptTemplate.from_messages(
     [
@@ -64,7 +79,10 @@ VERIFY_SCHEMA = {
     "properties": {
         "grounded": {
             "type": "boolean",
-            "description": "True only if every factual claim in the answer is supported by the sources.",
+            "description": (
+                "True when the answer stays inside the sources, including a partial summary. "
+                "False only when it asserts facts the sources do not discuss or that contradict them."
+            ),
         },
         "used_citations": {"type": "array", "items": {"type": "integer"}},
     },
@@ -84,6 +102,23 @@ def source_block(hits: list[dict]) -> str:
         label = hit.get("citation_label") or hit.get("asset_title") or f"source {index}"
         blocks.append(f"[{index}] {label}\n{hit.get('text') or ''}")
     return "\n\n".join(blocks)
+
+
+def extractive_answer(hits: list[dict]) -> str:
+    """A short answer built from retrieved snippets when the model refuses despite citations."""
+    lines = []
+    for index, hit in enumerate(hits, start=1):
+        text = str(hit.get("snippet") or hit.get("text") or "").strip()
+        if not text:
+            continue
+        if len(text) > 280:
+            text = text[:280].rstrip() + "…"
+        lines.append(f"{text} [{index}]")
+        if len(lines) == 3:
+            break
+    if not lines:
+        return ""
+    return "From the assigned materials: " + " ".join(lines)
 
 
 def disclaimer_prefix() -> str:

@@ -23,6 +23,12 @@ export function firstRepWithPlays(people: User[]): User | undefined {
   return people.find((person) => person.is_active && person.plays.length > 0);
 }
 
+export function playQuestions(title: string): string[] {
+  const name = title.trim();
+  if (!name) return [];
+  return [`What are the key points of ${name}?`, `How should I position ${name}?`];
+}
+
 export function suggestedQuestions(plays: Play[]): string[] {
   const titles: string[] = [];
   for (const play of plays) {
