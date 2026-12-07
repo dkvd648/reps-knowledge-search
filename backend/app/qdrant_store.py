@@ -83,7 +83,7 @@ class QdrantStore:
         self.client = client or AsyncQdrantClient(
             url=self.settings.qdrant_url,
             api_key=self.settings.qdrant_api_key or None,
-            timeout=30,
+            timeout=self.settings.qdrant_timeout_seconds,
         )
         self.collection = self.settings.qdrant_collection
 

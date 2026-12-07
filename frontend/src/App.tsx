@@ -155,7 +155,7 @@ export function App() {
     setVote("");
     const controller = new AbortController();
     try {
-      await streamSearch(userId, trimmed, threadId, {
+      await streamSearch(userId, companyId, trimmed, threadId, {
         onMeta: (nextThread) => {
           setThreadId(nextThread);
           sessionStorage.setItem(threadKey(userId), nextThread);
@@ -215,7 +215,7 @@ export function App() {
   async function voteFor(next: "up" | "down") {
     if (!userId || !traceId) return;
     setVote(next);
-    await sendFeedback(userId, traceId, next, correction);
+    await sendFeedback(userId, companyId, traceId, next, correction);
   }
 
   const playCount = desk ? desk.play_count : user ? user.plays.length : 0;

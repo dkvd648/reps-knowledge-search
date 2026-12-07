@@ -133,6 +133,7 @@ export function sourceHref(url: string | undefined): string | null {
 
 export async function streamSearch(
   userId: string,
+  companyId: string,
   query: string,
   threadId: string | null,
   handlers: StreamHandlers,
@@ -141,7 +142,7 @@ export async function streamSearch(
   const response = await fetch(`${API_URL}/api/search`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: userId, query, thread_id: threadId }),
+    body: JSON.stringify({ user_id: userId, company_id: companyId, query, thread_id: threadId }),
     signal,
   });
   if (!response.ok || !response.body) {
@@ -181,10 +182,22 @@ function dispatch(block: string, handlers: StreamHandlers) {
   else if (event === "error") handlers.onError(data.message || "Search failed");
 }
 
-export async function sendFeedback(userId: string, traceId: string, vote: "up" | "down", correction: string) {
+export async function sendFeedback(
+  userId: string,
+  companyId: string,
+  traceId: string,
+  vote: "up" | "down",
+  correction: string,
+) {
   await fetch(`${API_URL}/api/feedback`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: userId, trace_id: traceId, vote, correction: correction || null }),
+    body: JSON.stringify({
+      user_id: userId,
+      company_id: companyId,
+      trace_id: traceId,
+      vote,
+      correction: correction || null,
+    }),
   });
 }

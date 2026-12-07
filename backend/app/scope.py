@@ -165,6 +165,12 @@ def scope_from_dict(payload: dict) -> UserScope:
     )
 
 
+def require_company(scope: UserScope, company_id: str) -> None:
+    """The client may name a company. It must be the user's company from the database."""
+    if company_id != scope.company_id:
+        raise ScopeError(403, "User is not in this company")
+
+
 def play_view_from_row(play_id: str, title: str, description: str, company_id: str, is_active: bool) -> PlayView:
     return PlayView(
         id=play_id,

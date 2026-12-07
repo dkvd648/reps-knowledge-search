@@ -2,6 +2,8 @@
 
 A multi-tenant search engine for Reps. A rep asks a question. The service answers only from that rep’s assigned Plays and their own practice submissions, with citations, a streamed answer, and a thought trace.
 
+How tenant isolation, authorization, prompt injection, rate limits, headers, secrets, and the Docker image are enforced is written in [SECURITY.md](SECURITY.md).
+
 ## Architecture
 
 ```mermaid

@@ -16,6 +16,12 @@ jobs:
         run: |
           pip install -r backend/requirements.txt -r backend/requirements-dev.txt
           pip install --no-deps 'langchain-qdrant==1.2.0'
+      - name: Secret scan
+        run: |
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz | tar -xz -C /tmp
+          /tmp/gitleaks detect --source . --redact --config .gitleaks.toml --verbose
+      - name: Dependency audit
+        run: pip-audit -r backend/requirements.txt
       - name: Test
         working-directory: backend
         run: python -m pytest -q
@@ -37,6 +43,9 @@ jobs:
       - name: Build
         working-directory: frontend
         run: npm run build
+      - name: Dependency audit
+        working-directory: frontend
+        run: npm audit --audit-level=moderate
       - name: Query helper test
         working-directory: frontend
         run: node --experimental-strip-types --test test/searchQuery.test.ts test/media.test.ts

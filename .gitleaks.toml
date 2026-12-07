@@ -1,0 +1,8 @@
+title = "reps-knowledge-search"
+
+[allowlist]
+description = "Dataset and lockfiles are not credentials."
+paths = [
+  '''data/''',
+  '''frontend/package-lock.json''',
+]
