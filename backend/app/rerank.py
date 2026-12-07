@@ -44,19 +44,29 @@ def _rate_limited(exc: BaseException) -> bool:
     return getattr(exc, "status_code", None) == 429
 
 
-def _with_tables(chosen: list[dict], pool: list[dict], top_n: int) -> list[dict]:
-    """Keep comparison tables in the final set. A prose chunk must not crowd them out."""
+def _with_kept(chosen: list[dict], pool: list[dict], top_n: int) -> list[dict]:
+    """Keep comparison tables and the rep's own submissions in the final set."""
     chosen_ids = {hit.get("chunk_id") for hit in chosen}
-    tables = [
+    extras = [
         hit
         for hit in pool
-        if hit.get("chunk_type") == "table" and hit.get("chunk_id") not in chosen_ids
+        if hit.get("chunk_id") not in chosen_ids
+        and (hit.get("chunk_type") == "table" or hit.get("visibility") == "private")
     ]
-    if not tables:
+    if not extras:
         return chosen
-    extra = tables[:2]
+    extra = extras[:2]
     base = chosen[: max(1, top_n - len(extra))]
-    return base + extra
+    merged = base + extra
+    seen: set[str] = set()
+    unique: list[dict] = []
+    for hit in merged:
+        key = str(hit.get("chunk_id"))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(hit)
+    return unique
 
 
 def _trim(hits: list[dict], top_n: int, floor: float | None) -> tuple[list[dict], str | None]:
@@ -138,14 +148,14 @@ async def rerank_hits(
             elapsed = (time.perf_counter() - started) * 1000
             if floor_note:
                 return RerankOutcome(
-                    _with_tables(fused[:top_n], fused, top_n),
+                    _with_kept(fused[:top_n], fused, top_n),
                     "fused",
                     elapsed,
                     settings.cohere_rerank_model,
                     floor_note,
                 )
             if kept:
-                return RerankOutcome(_with_tables(kept, ordered, top_n), "cohere", elapsed, settings.cohere_rerank_model)
+                return RerankOutcome(_with_kept(kept, ordered, top_n), "cohere", elapsed, settings.cohere_rerank_model)
             cohere_error = "empty cohere result"
         except asyncio.TimeoutError:
             cohere_error = "timeout"
@@ -157,8 +167,8 @@ async def rerank_hits(
             picked = _by_numbers(fused, numbers, top_n)
             elapsed = (time.perf_counter() - started) * 1000
             if picked:
-                return RerankOutcome(_with_tables(picked, fused, top_n), "gemini", elapsed, settings.gemini_model, cohere_error)
+                return RerankOutcome(_with_kept(picked, fused, top_n), "gemini", elapsed, settings.gemini_model, cohere_error)
         except Exception as exc:  # noqa: BLE001
             cohere_error = f"{cohere_error}; gemini {type(exc).__name__}" if cohere_error else type(exc).__name__
     elapsed = (time.perf_counter() - started) * 1000
-    return RerankOutcome(_with_tables(fused[:top_n], fused, top_n), "fused", elapsed, None, cohere_error)
+    return RerankOutcome(_with_kept(fused[:top_n], fused, top_n), "fused", elapsed, None, cohere_error)

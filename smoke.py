@@ -31,7 +31,7 @@ CASES = (
     Smoke(1, "aaron-veldra", "What is the eradication rate for Streptococcus pneumoniae?", ("94.2",), citation_hint="amproxin"),
     Smoke(2, "daphne-kyberon", "When did I mention cooling energy costs?", ("32",), citation_hint="kyb_user_sub"),
     Smoke(3, "aaron-veldra", "Show me Aaron's pitch about antibiotics.", ("94",), citation_hint="vel_user_sub"),
-    Smoke(4, "daphne-kyberon", "What temperature did I state for K-Stream?", ("22",), citation_hint="kstream"),
+    Smoke(4, "miles-kyberon", "What temperature did I state for K-Stream?", ("22",), citation_hint="kstream"),
     Smoke(5, "clark-sentivue", "Sentalink acceleration speed", ("15x",), citation_hint="sentilink"),
     Smoke(6, "belinda-veldra", "What is the dosage for Lydrenex?", ("50", "100"), citation_hint="zaloric"),
     Smoke(

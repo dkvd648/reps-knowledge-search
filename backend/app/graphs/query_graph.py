@@ -6,6 +6,7 @@ load_context -> (summarize_history?) -> jev_guard_route -> (gemini_fallback_rout
 Refusal and empty-retrieval paths leave the chain early.
 """
 
+import asyncio
 import uuid
 from typing import Annotated, Any
 
@@ -290,7 +291,10 @@ def build_query_graph(deps: Any, checkpointer=None):
             if deps.chat is not None:
                 try:
                     follow = REWRITE_PROMPT.invoke({"sources": source_block(hits), "query": state["query"]})
-                    result = await deps.chat.ainvoke(follow.to_messages())
+                    result = await asyncio.wait_for(
+                        deps.chat.ainvoke(follow.to_messages()),
+                        timeout=settings.llm_timeout_seconds,
+                    )
                     rewritten = message_text(result).strip()
                 except Exception:
                     rewritten = ""
@@ -314,26 +318,45 @@ def build_query_graph(deps: Any, checkpointer=None):
                 "messages": messages,
             }
 
-        if hits and answer.strip() == PROPRIETARY_MESSAGE:
-            return await rewrite_from_hits()
         if deps.chat is None:
             return {"citations": hits}
         structured = deps.chat.with_structured_output(VERIFY_SCHEMA)
         try:
-            verdict = await structured.ainvoke(
-                "Sources:\n"
-                + source_block(hits)
-                + "\n\nAnswer:\n"
-                + answer
-                + "\n\nIs the answer grounded in the sources?"
+            verdict = await asyncio.wait_for(
+                structured.ainvoke(
+                    "Sources:\n"
+                    + source_block(hits)
+                    + "\n\nAnswer:\n"
+                    + answer
+                    + "\n\nDo these sources cover the product or entity asked about, "
+                    + "and does the answer use them without mixing in a different product?"
+                ),
+                timeout=settings.llm_timeout_seconds,
             )
         except Exception:
             return {"citations": hits}
         grounded = bool(verdict.get("grounded")) if isinstance(verdict, dict) else True
+        covers = verdict.get("covers_asked_entity") if isinstance(verdict, dict) else None
+        if covers is False:
+            replacement_id = uuid.uuid4().hex
+            messages: list[Any] = []
+            if state.get("answer_message_id"):
+                from langchain_core.messages import RemoveMessage
+
+                messages.append(RemoveMessage(id=state["answer_message_id"]))
+            messages.append(AIMessage(content=PROPRIETARY_MESSAGE, id=replacement_id))
+            await adispatch_replace(config, PROPRIETARY_MESSAGE)
+            return {
+                "answer": PROPRIETARY_MESSAGE,
+                "route": "proprietary",
+                "citations": [],
+                "answer_message_id": replacement_id,
+                "messages": messages,
+            }
         answered = verdict.get("answers_from_sources") if isinstance(verdict, dict) else None
         if answered is None:
             answered = grounded
-        if hits and not answered:
+        if hits and (answer.strip() == PROPRIETARY_MESSAGE or not answered):
             return await rewrite_from_hits()
         if grounded:
             return {"citations": hits}

@@ -139,10 +139,33 @@ def test_filter_blocks_other_company_and_other_owner():
 
 def test_intent_and_brand_filters():
     scope = _scope()
-    history = build_search_filter(scope, brand=None, intent=INTENT_HISTORY)
+    history = build_search_filter(scope, brand="Amproxin", intent=INTENT_HISTORY)
+    assert _matches(
+        history,
+        {
+            "company_id": "comp-veldra-001",
+            "visibility": "private",
+            "owner_user_id": "user-1",
+            "products": ["Amproxin"],
+        },
+    )
+    assert _matches(
+        history,
+        {
+            "company_id": "comp-veldra-001",
+            "visibility": "shared",
+            "play_ids": ["play-vel-001"],
+            "products": ["Amproxin"],
+        },
+    )
     assert not _matches(
         history,
-        {"company_id": "comp-veldra-001", "visibility": "shared", "play_ids": ["play-vel-001"]},
+        {
+            "company_id": "comp-veldra-001",
+            "visibility": "private",
+            "owner_user_id": "user-1",
+            "products": ["Zaloric"],
+        },
     )
     knowledge = build_search_filter(scope, brand="Amproxin", intent=INTENT_KNOWLEDGE)
     assert _matches(
@@ -175,7 +198,21 @@ def test_comparison_keeps_the_rep_submission_when_a_brand_is_set():
     compared = build_search_filter(scope, brand="GridMaster", intent=INTENT_BOTH)
     assert _matches(
         compared,
-        {"company_id": "comp-veldra-001", "visibility": "private", "owner_user_id": "user-1", "products": []},
+        {
+            "company_id": "comp-veldra-001",
+            "visibility": "private",
+            "owner_user_id": "user-1",
+            "products": ["GridMaster"],
+        },
+    )
+    assert not _matches(
+        compared,
+        {
+            "company_id": "comp-veldra-001",
+            "visibility": "private",
+            "owner_user_id": "user-1",
+            "products": ["K-Stream"],
+        },
     )
     assert not _matches(
         compared,

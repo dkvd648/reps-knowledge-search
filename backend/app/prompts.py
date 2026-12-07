@@ -102,9 +102,17 @@ VERIFY_SCHEMA = {
                 "or uses one product's number for a different product. True when it uses the matching sources."
             ),
         },
+        "covers_asked_entity": {
+            "type": "boolean",
+            "description": (
+                "True only if the sources are about the product or entity the question asks for. "
+                "False when they are about a different product, even if the answer quotes them accurately. "
+                "A question about Vax-Alpha is false when every source is about Amproxin."
+            ),
+        },
         "used_citations": {"type": "array", "items": {"type": "integer"}},
     },
-    "required": ["grounded", "answers_from_sources", "used_citations"],
+    "required": ["grounded", "answers_from_sources", "covers_asked_entity", "used_citations"],
 }
 
 RECOMMEND_SCHEMA = {
