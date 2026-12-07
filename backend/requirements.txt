@@ -4,13 +4,14 @@ pydantic>=2.12
 pydantic-settings>=2.7
 sqlalchemy[asyncio]>=2.0.36
 asyncpg>=0.30
-qdrant-client>=1.15.1,<1.16
+qdrant-client>=1.20,<1.21
 fastembed>=0.8,<0.9
 typesafe-sdk==0.7.6
 httpx>=0.28
 langchain-core>=1.4,<2
 langchain-google-genai>=4.5,<5
-langchain-qdrant>=1.2,<2
+# langchain-qdrant 1.2.0 declares qdrant-client<1.16. The Qdrant server is 1.20,
+# so CI and Docker install this package with --no-deps after the client.
 langchain-community>=0.4,<0.5
 langgraph>=1.2,<2
 langgraph-checkpoint-postgres>=3,<4
