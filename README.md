@@ -217,6 +217,7 @@ API:
 - `GET /health` liveness
 - `GET /ready` Postgres and Qdrant
 - `GET /api/companies` and `GET /api/companies/{id}/users`
+- `GET /api/companies/{id}/users/{user_id}/desk` read-only plays, assets, and that rep's own submissions
 - `POST /api/search` SSE body `{ "user_id", "query", "thread_id" }`
 - `POST /api/feedback` `{ "user_id", "trace_id", "vote", "correction" }`
 

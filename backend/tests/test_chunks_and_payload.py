@@ -19,6 +19,29 @@ from app.vectorstore import RepsVectorStore
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_transcript_keeps_each_speaker():
+    from app.chunking import chunk_transcript, overlap_windows
+
+    drafts = chunk_transcript(
+        [
+            {"start": "0:01", "end": "0:04", "speaker": "Ada", "text": "Hello"},
+            {"start": "0:04", "end": "0:08", "speaker": "Bea", "text": "There"},
+        ]
+    )
+    assert drafts[0].speaker == "Ada"
+    assert drafts[0].timestamp_label == "00:01 - 00:04"
+    assert overlap_windows(drafts)[0].speaker == "Ada · Bea"
+
+
+def test_known_visuals_get_a_frontend_thumbnail():
+    from app.catalog import thumbnail_path
+
+    assert thumbnail_path("kstream_v_vorex.json") == "/media/kstream_v_vorex.webp"
+    assert thumbnail_path("neuro_linker_diagram.json") == "/media/neuro_linker_diagram.webp"
+    assert thumbnail_path("nuvia_lowdose.json") is None
+    assert thumbnail_path("secret.pdf") is None
+
+
 def test_pdf_tables_are_their_own_chunks():
     import json
 
@@ -87,6 +110,11 @@ def test_dataset_enrichment_keeps_full_payload():
     sample = chunks[0].metadata
     for field in ("chunk_id", "asset_title", "source_url", "products", "content_hash", "language", "token_count"):
         assert field in sample
+    visual = [doc for doc in chunks if doc.metadata.get("file_name") == "kstream_v_vorex.json"]
+    assert visual
+    assert visual[0].metadata["thumbnail_url"] == "/media/kstream_v_vorex.webp"
+    assert visual[0].metadata["speaker"]
+    assert "speaker" in RESPONSE_PAYLOAD_FIELDS
 
 
 def test_response_fields_are_explicit_and_flat():

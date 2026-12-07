@@ -16,7 +16,7 @@ from app.config import get_settings
 from app.db import dispose_db, get_db, get_session_factory, init_db
 from app.decision import DecisionService
 from app.graphs.query_graph import build_query_graph
-from app.identity import list_companies, list_users, load_scope, load_scope_by_username
+from app.identity import list_companies, list_users, load_desk, load_scope, load_scope_by_username
 from app.llm import build_chat, build_embeddings
 from app.logging_config import setup_logging, trace_id_var
 from app.models import AnswerFeedback, SearchTrace
@@ -163,6 +163,14 @@ async def companies(session: AsyncSession = Depends(get_db)):
 @app.get("/api/companies/{company_id}/users")
 async def company_users(company_id: str, session: AsyncSession = Depends(get_db)):
     return await list_users(session, company_id)
+
+
+@app.get("/api/companies/{company_id}/users/{user_id}/desk")
+async def user_desk(company_id: str, user_id: str, session: AsyncSession = Depends(get_db)):
+    desk = await load_desk(session, company_id, user_id)
+    if desk is None:
+        raise HTTPException(404, "User not found")
+    return desk
 
 
 @app.get("/api/users/by-username/{username}")

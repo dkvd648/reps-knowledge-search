@@ -29,8 +29,10 @@ from app.prompts import (
     GROUNDED_PROMPT,
     PROPRIETARY,
     RECOMMEND_SCHEMA,
+    REWRITE_PROMPT,
     VERIFY_SCHEMA,
     disclaimer_prefix,
+    extractive_answer,
     source_block,
 )
 from app.rerank import rerank_hits
@@ -282,6 +284,32 @@ def build_query_graph(deps: Any, checkpointer=None):
     async def cite_and_verify(state: QueryState, config: RunnableConfig) -> dict:
         hits = list(state.get("hits") or [])
         answer = state.get("answer") or ""
+        if hits and answer.strip() == PROPRIETARY_MESSAGE and deps.chat is not None:
+            rewritten = ""
+            try:
+                follow = REWRITE_PROMPT.invoke({"sources": source_block(hits), "query": state["query"]})
+                result = await deps.chat.ainvoke(follow.to_messages())
+                rewritten = message_text(result).strip()
+            except Exception:
+                rewritten = ""
+            if not rewritten or rewritten == PROPRIETARY_MESSAGE:
+                rewritten = extractive_answer(hits)
+            if rewritten and rewritten != PROPRIETARY_MESSAGE:
+                replacement_id = uuid.uuid4().hex
+                messages: list[Any] = []
+                if state.get("answer_message_id"):
+                    from langchain_core.messages import RemoveMessage
+
+                    messages.append(RemoveMessage(id=state["answer_message_id"]))
+                messages.append(AIMessage(content=rewritten, id=replacement_id))
+                await adispatch_replace(config, rewritten)
+                return {
+                    "answer": rewritten,
+                    "route": "grounded",
+                    "citations": hits,
+                    "answer_message_id": replacement_id,
+                    "messages": messages,
+                }
         if deps.chat is None:
             return {"citations": hits}
         structured = deps.chat.with_structured_output(VERIFY_SCHEMA)

@@ -37,3 +37,6 @@ jobs:
       - name: Build
         working-directory: frontend
         run: npm run build
+      - name: Query helper test
+        working-directory: frontend
+        run: node --experimental-strip-types --test test/searchQuery.test.ts test/media.test.ts

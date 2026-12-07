@@ -21,6 +21,7 @@ class ChunkDraft:
     start_sec: float | None = None
     end_sec: float | None = None
     timestamp_label: str | None = None
+    speaker: str | None = None
     tags: list[str] = field(default_factory=list)
     chunk_index: int = 0
     prev_locator: str | None = None
@@ -102,7 +103,7 @@ def chunk_transcript(segments: list[dict]) -> list[ChunkDraft]:
         end = timestamp_to_seconds(str(segment.get("end") or "0"))
         speaker = (segment.get("speaker") or "").strip()
         body = f"{speaker}: {text}" if speaker else text
-        parsed.append({"text": body, "start": start, "end": end})
+        parsed.append({"text": body, "start": start, "end": end, "speaker": speaker or None})
 
     drafts: list[ChunkDraft] = []
     for index, segment in enumerate(parsed):
@@ -114,6 +115,7 @@ def chunk_transcript(segments: list[dict]) -> list[ChunkDraft]:
                 start_sec=segment["start"],
                 end_sec=segment["end"],
                 timestamp_label=timestamp_label(segment["start"], segment["end"]),
+                speaker=segment["speaker"],
             )
         )
     return drafts
@@ -134,9 +136,20 @@ def overlap_windows(segments: list[ChunkDraft]) -> list[ChunkDraft]:
                 start_sec=first.start_sec,
                 end_sec=second.end_sec,
                 timestamp_label=timestamp_label(first.start_sec, second.end_sec),
+                speaker=_join_speakers(first.speaker, second.speaker),
             )
         )
     return windows
+
+
+def _join_speakers(left: str | None, right: str | None) -> str | None:
+    names: list[str] = []
+    for name in (left, right):
+        if name and name not in names:
+            names.append(name)
+    if not names:
+        return None
+    return " · ".join(names)
 
 
 def chunk_image(data: dict) -> list[ChunkDraft]:

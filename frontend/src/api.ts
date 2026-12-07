@@ -29,6 +29,41 @@ export interface User {
   plays: Play[];
 }
 
+export interface DeskAsset {
+  id: string;
+  title: string;
+  asset_type: string;
+  file_name: string;
+  thumbnail_url?: string | null;
+}
+
+export interface DeskPlay {
+  id: string;
+  title: string;
+  status?: string;
+  assets: DeskAsset[];
+}
+
+export interface DeskSubmission {
+  id: string;
+  title: string;
+  submitted_at: string | null;
+  submission_type: string;
+  score: number | null;
+  feedback: string;
+}
+
+export interface Desk {
+  user_id: string;
+  display_name: string;
+  role: string;
+  segment: string;
+  play_count: number;
+  submission_count: number;
+  plays: DeskPlay[];
+  submissions: DeskSubmission[];
+}
+
 export interface Citation {
   n: number;
   asset_title?: string;
@@ -38,6 +73,9 @@ export interface Citation {
   section_title?: string | null;
   table_id?: string | null;
   timestamp_label?: string | null;
+  speaker?: string | null;
+  asset_type?: string;
+  file_name?: string;
   citation_label?: string;
   snippet?: string;
   chunk_type?: string;
@@ -78,6 +116,12 @@ export async function getCompanies(): Promise<Company[]> {
 export async function getUsers(companyId: string): Promise<User[]> {
   const response = await fetch(`${API_URL}/api/companies/${companyId}/users`);
   if (!response.ok) throw new Error("Could not load users");
+  return response.json();
+}
+
+export async function getDesk(companyId: string, userId: string): Promise<Desk> {
+  const response = await fetch(`${API_URL}/api/companies/${companyId}/users/${userId}/desk`);
+  if (!response.ok) throw new Error("Could not load this rep");
   return response.json();
 }
 

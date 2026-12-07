@@ -36,6 +36,7 @@ def _docs(drafts: list[ChunkDraft], base: dict) -> list[Document]:
                 "start_sec": draft.start_sec,
                 "end_sec": draft.end_sec,
                 "timestamp_label": draft.timestamp_label,
+                "speaker": draft.speaker,
                 "tags": list(draft.tags),
             }
         )
