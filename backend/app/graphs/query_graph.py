@@ -16,6 +16,7 @@ from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
 from app.decision import DecisionService, DecisionUnavailable
+from app.gemini_retry import GeminiQuotaError, generate_with_backoff
 from app.guardrails import (
     BOUNDARY_MESSAGE,
     NO_RESULTS_MESSAGE,
@@ -253,7 +254,22 @@ def build_query_graph(deps: Any, checkpointer=None):
             await _emit_text(config, prefix)
         if deps.chat is None:
             return {"error": "GEMINI_API_KEY is not set.", "route": route}
-        body = await _stream_model(deps.chat, prompt.to_messages(), config)
+        messages = prompt.to_messages()
+
+        async def stream_once(model: str | None) -> str:
+            chat = deps.chat
+            if model and getattr(chat, "model", None) != model and hasattr(chat, "model_copy"):
+                chat = chat.model_copy(update={"model": model})
+            return await _stream_model(chat, messages, config)
+
+        try:
+            body, _used = await generate_with_backoff(
+                stream_once,
+                fallback_model=settings.gemini_fallback_model,
+            )
+        except GeminiQuotaError as exc:
+            await adispatch_error(config, exc.message)
+            return {"error": exc.message, "route": route}
         answer = prefix + body
         message_id = uuid.uuid4().hex
         return {
@@ -451,3 +467,9 @@ async def adispatch_replace(config: RunnableConfig, text: str) -> None:
     from langchain_core.callbacks import adispatch_custom_event
 
     await adispatch_custom_event("replace", {"text": text}, config=config)
+
+
+async def adispatch_error(config: RunnableConfig, message: str) -> None:
+    from langchain_core.callbacks import adispatch_custom_event
+
+    await adispatch_custom_event("error", {"message": message}, config=config)

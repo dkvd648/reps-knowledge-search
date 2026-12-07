@@ -28,6 +28,9 @@ class Settings(BaseSettings):
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.8-flash"
+    gemini_fallback_model: str = ""
+    gemini_embed_pace_seconds: float = 0.25
+    gemini_embed_retry_limit: int = 5
     embedding_model: str = "gemini-embedding-2"
     embedding_dimensionality: int = 768
 

@@ -116,6 +116,9 @@ async def stream_graph(graph, graph_input: dict, config: dict) -> AsyncIterator[
                 yield {"event": "token", "data": {"text": text}}
         elif kind == "on_custom_event" and event.get("name") == "replace":
             yield {"event": "replace", "data": {"text": (event.get("data") or {}).get("text") or ""}}
+        elif kind == "on_custom_event" and event.get("name") == "error":
+            message = (event.get("data") or {}).get("message") or "Search failed"
+            yield {"event": "error", "data": {"message": message}}
     snapshot = await graph.aget_state(config)
     values = snapshot.values if snapshot else {}
     yield {
