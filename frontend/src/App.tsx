@@ -12,6 +12,7 @@ import {
   sourceHref,
   streamSearch,
 } from "./api";
+import { firstRepWithPlays, sortReps, suggestedQuestions } from "./suggestions";
 
 function threadKey(userId: string) {
   return `reps-thread:${userId}`;
@@ -46,7 +47,12 @@ export function App() {
   const [correction, setCorrection] = useState("");
 
   useEffect(() => {
-    getCompanies().then(setCompanies).catch((reason: Error) => setError(reason.message));
+    getCompanies()
+      .then((list) => {
+        setCompanies(list);
+        setCompanyId((current) => current || (list[0] ? list[0].id : ""));
+      })
+      .catch((reason: Error) => setError(reason.message));
   }, []);
 
   useEffect(() => {
@@ -55,9 +61,30 @@ export function App() {
       setUserId("");
       return;
     }
-    getUsers(companyId).then(setUsers).catch((reason: Error) => setError(reason.message));
-    setUserId("");
+    let cancelled = false;
     setRepFilter("");
+    getUsers(companyId)
+      .then((rows) => {
+        if (cancelled) return;
+        const list = sortReps(rows);
+        setUsers(list);
+        const first = firstRepWithPlays(list);
+        setAnswer("");
+        setCitations([]);
+        setRecommendations([]);
+        setTrace([]);
+        setRoute(null);
+        setVote("");
+        setTraceId(null);
+        setQuery("");
+        setUserId(first ? first.id : "");
+      })
+      .catch((reason: Error) => {
+        if (!cancelled) setError(reason.message);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [companyId]);
 
   useEffect(() => {
@@ -70,10 +97,15 @@ export function App() {
     () => users.filter((person) => matchesRep(person, repFilter)),
     [users, repFilter],
   );
+  const questions = useMemo(
+    () => (user ? suggestedQuestions(user.plays) : []),
+    [user],
+  );
 
-  async function onSearch(event: FormEvent) {
-    event.preventDefault();
-    if (!userId || !query.trim()) return;
+  async function runSearch(text: string) {
+    const trimmed = text.trim();
+    if (!userId || !trimmed || busy || user?.is_active === false) return;
+    setQuery(trimmed);
     setBusy(true);
     setError("");
     setAnswer("");
@@ -111,6 +143,15 @@ export function App() {
     }
   }
 
+  function onSearch(event: FormEvent) {
+    event.preventDefault();
+    void runSearch(query);
+  }
+
+  function ask(text: string) {
+    void runSearch(text);
+  }
+
   function newThread() {
     if (!userId) return;
     sessionStorage.removeItem(threadKey(userId));
@@ -122,6 +163,16 @@ export function App() {
   }
 
   function chooseRep(id: string) {
+    if (id !== userId) {
+      setAnswer("");
+      setCitations([]);
+      setRecommendations([]);
+      setTrace([]);
+      setRoute(null);
+      setVote("");
+      setTraceId(null);
+      setQuery("");
+    }
     setUserId(id);
     setSidebarOpen(false);
   }
@@ -188,6 +239,11 @@ export function App() {
                 {person.role}
                 {person.segment ? ` · ${person.segment}` : ""}
                 {person.is_active ? "" : " · inactive"}
+                {person.plays.length > 0
+                  ? person.plays.length === 1
+                    ? " · 1 play"
+                    : ` · ${person.plays.length} plays`
+                  : " · no plays"}
               </span>
             </button>
           ))}
@@ -229,11 +285,36 @@ export function App() {
           </button>
         </form>
         <div className="work">
+          <ol className="howto">
+            <li><span>1</span> Pick a company.</li>
+            <li><span>2</span> Pick the rep you are standing in for.</li>
+            <li><span>3</span> Ask about that rep’s assigned plays. Answers only come from those assignments.</li>
+          </ol>
+          {user && questions.length > 0 && (
+            <div className="chips" role="group" aria-label="Suggested questions">
+              {questions.map((text) => (
+                <button
+                  key={text}
+                  className="chip"
+                  type="button"
+                  disabled={busy || user.is_active === false}
+                  onClick={() => ask(text)}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+          )}
+          {user && questions.length === 0 && (
+            <p className="play-note">This rep has no assigned plays. Pick a rep who has plays.</p>
+          )}
           {error && <p className="error">{error}</p>}
+          {(answer || busy || route) && (
           <p className="answer">
-            {answer || (busy ? "Reading assigned materials" : "Answers stay inside this rep’s assignments.")}
+            {answer || (busy ? "Reading assigned materials" : "")}
             {busy && <span className="caret" />}
           </p>
+          )}
           {route && (
             <p className="route">
               Route · {route}
@@ -275,6 +356,7 @@ export function App() {
               ))}
             </div>
           )}
+          {(trace.length > 0 || route) && (
           <details className="trace">
             <summary>Thought trace · {trace.length} steps</summary>
             {trace.map((step, index) => (
@@ -285,6 +367,7 @@ export function App() {
               </div>
             ))}
           </details>
+          )}
           {route && (
             <div className="feedback">
               <button className={vote === "up" ? "thumb on" : "thumb"} type="button" onClick={() => voteFor("up")}>
