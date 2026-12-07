@@ -17,11 +17,21 @@ function threadKey(userId: string) {
   return `reps-thread:${userId}`;
 }
 
+function matchesRep(person: User, filter: string) {
+  const needle = filter.trim().toLowerCase();
+  if (!needle) return true;
+  const name = person.display_name.toLowerCase();
+  const role = person.role.toLowerCase();
+  return name.includes(needle) || role.includes(needle);
+}
+
 export function App() {
   const [companies, setCompanies] = useState<Company[]>([]);
   const [companyId, setCompanyId] = useState("");
   const [users, setUsers] = useState<User[]>([]);
   const [userId, setUserId] = useState("");
+  const [repFilter, setRepFilter] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [answer, setAnswer] = useState("");
   const [citations, setCitations] = useState<Citation[]>([]);
@@ -47,6 +57,7 @@ export function App() {
     }
     getUsers(companyId).then(setUsers).catch((reason: Error) => setError(reason.message));
     setUserId("");
+    setRepFilter("");
   }, [companyId]);
 
   useEffect(() => {
@@ -55,6 +66,10 @@ export function App() {
   }, [userId]);
 
   const user = useMemo(() => users.find((item) => item.id === userId), [users, userId]);
+  const visibleReps = useMemo(
+    () => users.filter((person) => matchesRep(person, repFilter)),
+    [users, repFilter],
+  );
 
   async function onSearch(event: FormEvent) {
     event.preventDefault();
@@ -106,6 +121,11 @@ export function App() {
     setRecommendations([]);
   }
 
+  function chooseRep(id: string) {
+    setUserId(id);
+    setSidebarOpen(false);
+  }
+
   async function voteFor(next: "up" | "down") {
     if (!userId || !traceId) return;
     setVote(next);
@@ -113,122 +133,177 @@ export function App() {
   }
 
   return (
-    <main className="app">
-      <header className="top">
-        <div>
-          <p className="kicker">Knowledge to action</p>
-          <h1 className="mark">Reps</h1>
-          <p className="lede">Search only the plays assigned to the rep you are standing in for, plus their own practice history.</p>
+    <div className="app-shell">
+      <aside className={sidebarOpen ? "sidebar is-open" : "sidebar"}>
+        <div className="brand">
+          <div className="brand-mark">
+            <p className="eyebrow">Knowledge</p>
+            <strong>Reps</strong>
+          </div>
         </div>
-        <button className="ghost" type="button" onClick={newThread} disabled={!userId}>New thread</button>
-      </header>
-      <div className="layout">
-        <aside className="panel">
-          <h2>Company</h2>
-          <div className="choices">
+        <div className="sidebar-block">
+          <label htmlFor="company">Company</label>
+          <select
+            id="company"
+            value={companyId}
+            onChange={(event) => setCompanyId(event.target.value)}
+          >
+            <option value="">Select a company</option>
             {companies.map((company) => (
-              <button
-                key={company.id}
-                className={company.id === companyId ? "choice active" : "choice"}
-                type="button"
-                onClick={() => setCompanyId(company.id)}
-              >
-                {company.name}
-                <small>{company.user_count} people</small>
-              </button>
+              <option key={company.id} value={company.id}>
+                {company.name} ({company.user_count})
+              </option>
             ))}
-          </div>
-          <h2 style={{ marginTop: 18 }}>Rep</h2>
-          <div className="choices">
-            {users.map((person) => (
-              <button
-                key={person.id}
-                className={person.id === userId ? "choice active" : "choice"}
-                type="button"
-                onClick={() => setUserId(person.id)}
-              >
-                {person.display_name}
-                <small>{person.segment} · {person.plays.length} plays{person.is_active ? "" : " · inactive"}</small>
-              </button>
-            ))}
-          </div>
+          </select>
+        </div>
+        <div className="sidebar-block">
+          <label htmlFor="rep-filter">Reps</label>
+          <input
+            id="rep-filter"
+            className="text-input"
+            value={repFilter}
+            placeholder="Find a rep"
+            onChange={(event) => setRepFilter(event.target.value)}
+            disabled={!companyId}
+          />
+        </div>
+        <div className="rep-scroll">
+          {visibleReps.map((person) => (
+            <button
+              key={person.id}
+              type="button"
+              className={
+                person.id === userId
+                  ? person.is_active
+                    ? "rep-row active"
+                    : "rep-row active inactive"
+                  : person.is_active
+                    ? "rep-row"
+                    : "rep-row inactive"
+              }
+              onClick={() => chooseRep(person.id)}
+            >
+              <strong>{person.display_name}</strong>
+              <span>
+                {person.role}
+                {person.segment ? ` · ${person.segment}` : ""}
+                {person.is_active ? "" : " · inactive"}
+              </span>
+            </button>
+          ))}
+          {companyId && visibleReps.length === 0 && <p className="empty">No reps match that name or role.</p>}
           {user && (
             <ul className="plays">
-              {user.plays.map((play) => <li key={play.id}>{play.title}</li>)}
+              {user.plays.map((play) => (
+                <li key={play.id}>{play.title}</li>
+              ))}
               {user.plays.length === 0 && <li>No assigned plays</li>}
             </ul>
           )}
-        </aside>
-        <section>
-          <form className="search" onSubmit={onSearch}>
-            <input
-              aria-label="Search assigned materials"
-              value={query}
-              placeholder={user ? `Ask as ${user.display_name}` : "Choose a rep first"}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            <button type="submit" disabled={!userId || !query.trim() || busy || user?.is_active === false}>
-              {busy ? "Searching" : "Search"}
-            </button>
-          </form>
+        </div>
+      </aside>
+      <section className="workspace">
+        <form className="search-bar" onSubmit={onSearch}>
+          <button
+            className="btn btn-secondary menu-toggle"
+            type="button"
+            onClick={() => setSidebarOpen((open) => !open)}
+          >
+            {sidebarOpen ? "Close" : "Reps"}
+          </button>
+          <input
+            aria-label="Search assigned materials"
+            value={query}
+            placeholder={user ? `Ask as ${user.display_name}` : "Choose a rep first"}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <button
+            className="btn btn-primary"
+            type="submit"
+            disabled={!userId || !query.trim() || busy || user?.is_active === false}
+          >
+            {busy ? "Searching" : "Search"}
+          </button>
+          <button className="btn btn-secondary" type="button" onClick={newThread} disabled={!userId}>
+            New thread
+          </button>
+        </form>
+        <div className="work">
           {error && <p className="error">{error}</p>}
-          <article className="answer panel">
-            <p>
-              {answer || (busy ? "Reading assigned materials" : "Answers stay inside this rep’s assignments.")}
-              {busy && <span className="caret" />}
+          <p className="answer">
+            {answer || (busy ? "Reading assigned materials" : "Answers stay inside this rep’s assignments.")}
+            {busy && <span className="caret" />}
+          </p>
+          {route && (
+            <p className="route">
+              Route · {route}
+              {threadId ? ` · thread ${threadId.slice(0, 8)}` : ""}
             </p>
-            {route && <div className="route">Route · {route}{threadId ? ` · thread ${threadId.slice(0, 8)}` : ""}</div>}
+          )}
+          {citations.length > 0 && <p className="section-label">Citations</p>}
+          <div className="cards">
+            {citations.map((citation) => {
+              const href = sourceHref(citation.source_url);
+              return (
+                <article className="card" key={`${citation.n}-${citation.citation_label}`}>
+                  <h3>{citation.asset_title || citation.source_name || "Source"}</h3>
+                  <p>{citation.citation_label}</p>
+                  <p>
+                    {citation.page ? `Page ${citation.page}` : ""}
+                    {citation.section_title ? ` · ${citation.section_title}` : ""}
+                    {citation.timestamp_label ? ` · ${citation.timestamp_label}` : ""}
+                  </p>
+                  {href && (
+                    <a href={href} target="_blank" rel="noreferrer">
+                      Open source
+                    </a>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+          {recommendations.length > 0 && <p className="section-label">Suggested actions</p>}
+          {recommendations.length > 0 && (
             <div className="cards">
-              {citations.map((citation) => {
-                const href = sourceHref(citation.source_url);
-                return (
-                  <article className="card" key={`${citation.n}-${citation.citation_label}`}>
-                    <h3>{citation.asset_title || citation.source_name || "Source"}</h3>
-                    <p>{citation.citation_label}</p>
-                    <p>
-                      {citation.page ? `Page ${citation.page}` : ""}
-                      {citation.section_title ? ` · ${citation.section_title}` : ""}
-                      {citation.timestamp_label ? ` · ${citation.timestamp_label}` : ""}
-                    </p>
-                    {href && <a href={href} target="_blank" rel="noreferrer">Open source</a>}
-                  </article>
-                );
-              })}
-            </div>
-            {recommendations.length > 0 && (
-              <>
-                <h2>Next</h2>
-                <div className="cards">
-                  {recommendations.map((item) => (
-                    <article className="card" key={item.rep_id}>
-                      <h3>{item.prompt_title}</h3>
-                      <p>{item.play_title} · {item.prompt_type}</p>
-                    </article>
-                  ))}
-                </div>
-              </>
-            )}
-            <details className="trace">
-              <summary>Thought trace · {trace.length} steps</summary>
-              {trace.map((step, index) => (
-                <div className="step" key={`${step.step}-${index}`}>
-                  <strong>{step.title}</strong>
-                  {typeof step.latency_ms === "number" && <span> · {step.latency_ms.toFixed(1)} ms</span>}
-                  <pre>{JSON.stringify(step.detail || {}, null, 2)}</pre>
-                </div>
+              {recommendations.map((item) => (
+                <article className="card" key={item.rep_id}>
+                  <h3>{item.prompt_title}</h3>
+                  <p>
+                    {item.play_title} · {item.prompt_type}
+                  </p>
+                </article>
               ))}
-            </details>
-            {route && (
-              <div className="feedback">
-                <button className={vote === "up" ? "thumb on" : "thumb"} type="button" onClick={() => voteFor("up")}>Useful</button>
-                <button className={vote === "down" ? "thumb on" : "thumb"} type="button" onClick={() => voteFor("down")}>Off</button>
-                <input className="note" value={correction} placeholder="Optional correction" onChange={(event) => setCorrection(event.target.value)} />
+            </div>
+          )}
+          <details className="trace">
+            <summary>Thought trace · {trace.length} steps</summary>
+            {trace.map((step, index) => (
+              <div className="step" key={`${step.step}-${index}`}>
+                <strong>{step.title}</strong>
+                {typeof step.latency_ms === "number" && <span> · {step.latency_ms.toFixed(1)} ms</span>}
+                <pre>{JSON.stringify(step.detail || {}, null, 2)}</pre>
               </div>
-            )}
-          </article>
-          <p className="meta">API {API_URL}</p>
-        </section>
-      </div>
-    </main>
+            ))}
+          </details>
+          {route && (
+            <div className="feedback">
+              <button className={vote === "up" ? "thumb on" : "thumb"} type="button" onClick={() => voteFor("up")}>
+                Useful
+              </button>
+              <button className={vote === "down" ? "thumb on" : "thumb"} type="button" onClick={() => voteFor("down")}>
+                Off
+              </button>
+              <input
+                className="note"
+                value={correction}
+                placeholder="Optional correction"
+                onChange={(event) => setCorrection(event.target.value)}
+              />
+            </div>
+          )}
+          <p className="route">API {API_URL}</p>
+        </div>
+      </section>
+    </div>
   );
 }
