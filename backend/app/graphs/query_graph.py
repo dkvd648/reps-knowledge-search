@@ -27,12 +27,12 @@ from app.prompts import (
     GENERAL_PROMPT,
     GROUNDED_PROMPT,
     PROPRIETARY,
-    RERANK_SCHEMA,
     RECOMMEND_SCHEMA,
     VERIFY_SCHEMA,
     disclaimer_prefix,
     source_block,
 )
+from app.rerank import rerank_hits
 from app.retrieval import hit_public
 from app.scope import scope_from_dict
 from app.summarize import count_text, message_text, should_summarize, summarize_messages
@@ -72,6 +72,11 @@ class QueryState(TypedDict, total=False):
     answer_message_id: str
     recommendations: list[dict]
     route: str
+    rerank: bool
+    rerank_path: str
+    rerank_latency_ms: float
+    rerank_model: str | None
+    rerank_error: str | None
     token_count: int
     token_budget: int
     over_budget: bool
@@ -201,21 +206,15 @@ def build_query_graph(deps: Any, checkpointer=None):
 
     async def rerank(state: QueryState) -> dict:
         hits = list(state.get("hits") or [])
-        if deps.chat is not None and len(hits) > 1:
-            listing = "\n".join(f"{hit['n']}. {hit.get('citation_label')}" for hit in hits)
-            structured = deps.chat.with_structured_output(RERANK_SCHEMA)
-            try:
-                ranked = await structured.ainvoke(
-                    f"Order these sources for the question.\nQuestion: {state['query']}\n{listing}"
-                )
-                order = ranked.get("order") if isinstance(ranked, dict) else []
-                by_number = {hit["n"]: hit for hit in hits}
-                rearranged = [by_number[number] for number in order if number in by_number]
-                seen = {hit["n"] for hit in rearranged}
-                rearranged.extend(hit for hit in hits if hit["n"] not in seen)
-                hits = rearranged
-            except Exception:
-                pass
+        outcome = await rerank_hits(
+            state["query"],
+            hits,
+            settings,
+            cohere=getattr(deps, "reranker", None),
+            chat=deps.chat,
+            enabled=state.get("rerank", True),
+        )
+        hits = outcome.hits
         for index, hit in enumerate(hits, start=1):
             hit["n"] = index
         extra = [hit.get("text") or "" for hit in hits]
@@ -225,6 +224,10 @@ def build_query_graph(deps: Any, checkpointer=None):
             "citations": hits,
             "token_count": tokens,
             "over_budget": should_summarize(tokens, budget, list(state.get("messages") or []), keep),
+            "rerank_path": outcome.path,
+            "rerank_latency_ms": round(outcome.latency_ms, 2),
+            "rerank_model": outcome.model,
+            "rerank_error": outcome.error,
         }
 
     async def generate(state: QueryState, config: RunnableConfig) -> dict:

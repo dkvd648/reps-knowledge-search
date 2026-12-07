@@ -66,7 +66,17 @@ async def lifespan(app: FastAPI):
         decisions = DecisionService(settings, gemini=GeminiFallback(settings, chat))
     else:
         decisions = DecisionService(settings)
+    reranker = None
+    if settings.cohere_api_key:
+        import cohere
+
+        reranker = cohere.AsyncClientV2(
+            api_key=settings.cohere_api_key,
+            timeout=settings.cohere_rerank_timeout_seconds,
+            max_retries=0,
+        )
     deps = Deps(settings, decisions, retriever, chat)
+    deps.reranker = reranker
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
     async with AsyncPostgresSaver.from_conn_string(settings.checkpoint_url()) as checkpointer:
@@ -74,6 +84,10 @@ async def lifespan(app: FastAPI):
         app.state.graph = build_query_graph(deps, checkpointer=checkpointer)
         app.state.qdrant = qdrant
         yield
+    if reranker is not None and hasattr(reranker, "close"):
+        closer = reranker.close()
+        if hasattr(closer, "__await__"):
+            await closer
     await qdrant.close()
     if sync_client is not None:
         sync_client.close()
@@ -174,6 +188,7 @@ async def search(body: SearchIn, session: AsyncSession = Depends(get_db)):
         "thread_id": thread_id,
         "query": body.query,
         "scope": scope_to_dict(scope),
+        "rerank": body.rerank,
     }
     config = {"configurable": {"thread_id": f"{scope.user_id}:{thread_id}"}}
     trace_events: list[dict] = []

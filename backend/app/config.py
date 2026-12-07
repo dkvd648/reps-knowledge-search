@@ -47,8 +47,13 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = 60
     log_level: str = "INFO"
 
-    retrieval_prefetch_limit: int = 20
+    retrieval_prefetch_limit: int = 50
     retrieval_result_limit: int = 8
+    rerank_top_n: int = 8
+    rerank_score_floor: float | None = None
+    cohere_api_key: str = ""
+    cohere_rerank_model: str = "rerank-v5.0-pro"
+    cohere_rerank_timeout_seconds: float = 2.0
     hnsw_ef: int = 64
 
     # Gemini 3.8 Flash: 1,048,576 input tokens, 65,536 output tokens.
@@ -66,6 +71,13 @@ class Settings(BaseSettings):
     @classmethod
     def _rewrite_database_url(cls, value: str) -> str:
         return normalize_database_url(value)
+
+    @field_validator("rerank_score_floor", mode="before")
+    @classmethod
+    def _empty_floor(cls, value):
+        if value is None or value == "":
+            return None
+        return value
 
     @property
     def cors_origin_list(self) -> list[str]:

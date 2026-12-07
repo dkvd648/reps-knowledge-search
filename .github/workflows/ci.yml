@@ -17,6 +17,8 @@ jobs:
       - name: Test
         working-directory: backend
         run: python -m pytest -q
+      - name: Eval metric tests
+        run: python -m pytest -q eval/test_metrics.py
 
   frontend:
     runs-on: ubuntu-latest

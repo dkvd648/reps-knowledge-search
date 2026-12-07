@@ -87,7 +87,9 @@ Indexes, all in RAM (`on_disk=false`):
 | `page` | integer |
 | `start_sec` | float |
 
-Dense vectors use cosine, 768 dimensions, `on_disk=false`. HNSW `m=0` turns off the global graph. `payload_m=16` builds a graph per `company_id`. A filtered search walks one company’s graph instead of hopping across tenants and discarding neighbors. The sparse BM25 index is also in RAM, with Qdrant’s IDF modifier on top of fastembed term frequencies. The segment memmap threshold is set high so this demo corpus is not paged to disk. Fusion is reciprocal rank fusion. The retriever’s wall time is the retrieval step in the thought trace.
+Dense vectors use cosine, 768 dimensions, `on_disk=false`. HNSW `m=0` turns off the global graph. `payload_m=16` builds a graph per `company_id`. A filtered search walks one company’s graph instead of hopping across tenants and discarding neighbors. The sparse BM25 index is also in RAM, with Qdrant’s IDF modifier on top of fastembed term frequencies. The segment memmap threshold is set high so this demo corpus is not paged to disk. Fusion is reciprocal rank fusion. The retriever returns the prefetch window (default 50). Cohere Rerank v5 (`rerank-v5.0-pro` on the v2 endpoint, `AsyncClientV2`, `max_retries=0`, about a 2 second timeout) reorders those candidates using the full chunk text plus title, section, and page or timestamp. A live 50-document call measured about 340 ms. The top 8 remain, unless `RERANK_SCORE_FLOOR` drops weaker scores. HTTP 429 from a trial key falls straight through to a Gemini listwise rerank of the same full texts. If that also fails, the fused order is kept. The thought trace records the path (`cohere`, `gemini`, `fused`, or `skipped`) and its latency. `rerank-v5.0-fast` is the same generation if the 2 second budget is tighter; set `COHERE_RERANK_MODEL`.
+
+`make eval` runs every spec case with reranking on and off. It pauses `EVAL_RERANK_DELAY_SECONDS` after each reranked call, then writes citation hit rate and p50/p95 total and rerank latency for both modes.
 
 ## Context window
 
@@ -148,8 +150,14 @@ Copy `.env.example` to `.env`. Never commit secrets.
 | `INGEST_ON_STARTUP` | Default `false`. Compose runs ingest as its own step |
 | `RATE_LIMIT_PER_MINUTE` | Default `60` |
 | `LOG_LEVEL` | Default `INFO` |
-| `RETRIEVAL_PREFETCH_LIMIT` | Default `20` |
-| `RETRIEVAL_RESULT_LIMIT` | Default `8` |
+| `RETRIEVAL_PREFETCH_LIMIT` | Hybrid candidates before rerank. Default `50` |
+| `RETRIEVAL_RESULT_LIMIT` | Legacy alias kept in config. The kept count is `RERANK_TOP_N` |
+| `RERANK_TOP_N` | Chunks kept after rerank. Default `8` |
+| `RERANK_SCORE_FLOOR` | Optional Cohere score floor, 0 to 1. Empty disables it |
+| `COHERE_API_KEY` | Cohere trial or production key. Empty skips Cohere and uses the Gemini listwise fallback |
+| `COHERE_RERANK_MODEL` | Default `rerank-v5.0-pro` |
+| `COHERE_RERANK_TIMEOUT_SECONDS` | Default `2` |
+| `EVAL_RERANK_DELAY_SECONDS` | Pause between eval calls that rerank. Default `2`, for a rate-limited trial key |
 | `HNSW_EF` | Default `64` |
 | `HNSW_M` | Default `0` |
 | `HNSW_PAYLOAD_M` | Default `16` |
@@ -169,7 +177,7 @@ Copy `.env.example` to `.env`. Never commit secrets.
 - Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT` (the image command)
 - Health check path: `/health`
 
-Set on the service: `GEMINI_API_KEY`, `TYPESAFE_API_KEY`, `DATABASE_URL` (Supabase, with `sslmode=require`), `QDRANT_URL`, `QDRANT_API_KEY`, and `CORS_ORIGINS` (the Vercel origin). The dataset is copied into the image at `/data`.
+Set on the service: `GEMINI_API_KEY`, `TYPESAFE_API_KEY`, `COHERE_API_KEY`, `DATABASE_URL` (Supabase, with `sslmode=require`), `QDRANT_URL`, `QDRANT_API_KEY`, and `CORS_ORIGINS` (the Vercel origin). The dataset is copied into the image at `/data`.
 
 After the first boot, run ingest from a shell on the service:
 

@@ -54,3 +54,13 @@ services:
         value: "16"
       - key: HNSW_EF
         value: "64"
+      - key: RETRIEVAL_PREFETCH_LIMIT
+        value: "50"
+      - key: RERANK_TOP_N
+        value: "8"
+      - key: COHERE_API_KEY
+        sync: false
+      - key: COHERE_RERANK_MODEL
+        value: rerank-v5.0-pro
+      - key: COHERE_RERANK_TIMEOUT_SECONDS
+        value: "2"

@@ -62,7 +62,7 @@ class HybridSearch:
 
         def _invoke():
             retriever = self.store.as_retriever(
-                search_kwargs={"k": self.settings.retrieval_result_limit, "filter": query_filter}
+                search_kwargs={"k": self.settings.retrieval_prefetch_limit, "filter": query_filter}
             )
             return retriever.invoke(text)
 
