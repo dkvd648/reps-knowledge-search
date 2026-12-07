@@ -40,11 +40,14 @@ COMPANY_PRODUCTS: dict[str, tuple[Product, ...]] = {
     "comp-kyberon-003": (
         Product(
             "GridMaster",
-            "Kyberon hardware power balancing for data-center racks. PUE, rack temperature, and cooling energy questions refer to GridMaster.",
+            "Kyberon hardware power balancing. The blueprint table compares a manual baseline of 24.5°C with GridMaster at 21.8°C, an 11.02% gain, plus PUE and cooling cost. "
+            "Questions that name GridMaster, PUE, or that baseline table refer to GridMaster. "
+            "A server temperature of 22 degrees during a traffic attack is K-Stream, not GridMaster.",
         ),
         Product(
             "K-Stream",
-            "Kyberon traffic shield. Vorex used for hardware protection refers to K-Stream at this company.",
+            "Kyberon traffic shield. It holds attacked server racks at 22 degrees. "
+            "Questions that name K-Stream, Vorex as a traffic shield, or 22 degrees refer to K-Stream, not GridMaster.",
         ),
     ),
     "comp-sentivue-004": (
@@ -59,7 +62,11 @@ COMPANY_PRODUCTS: dict[str, tuple[Product, ...]] = {
     "comp-hexaloom-005": (
         Product("Hexenon", "Raw Hexenon molecular material, the DNA of Hexaloom materials."),
         Product("Hexenon-S", "Hexenon for robotics and synthetic sinew, replacing motors."),
-        Product("Hexenon-M", "Medical Hexenon for spinal reconstruction and neuro-linker surgery."),
+        Product(
+            "Hexenon-M",
+            "Medical Hexenon for spinal reconstruction and Neuro-Linker Precision. "
+            "Key points of Neuro-Linker Precision refer to Hexenon-M.",
+        ),
         Product("Hexenon-X", "Defense Hexenon for ballistic armor and impact shielding."),
         Product("Hexenon-Lite", "Hexenon for consumer durability and non-toxic polymer standards."),
     ),

@@ -31,10 +31,23 @@ EVAL_BASE_URL=http://localhost:8000 make eval
 
 | Mode | Citation hit rate | p50 total (ms) | p95 total (ms) | p50 rerank (ms) | p95 rerank (ms) |
 | --- | --- | --- | --- | --- | --- |
-| Rerank on | 0.86 | 13882 | 36403 | 186 | 267 |
-| Rerank off | 0.86 | 15368 | 28003 |  |  |
+| Rerank on | 0.86 | 11360 | 27025 |  |  |
+| Rerank off | 0.86 | 10208 | 24542 |  |  |
 
-Live eval passed 10 of 14 cases. Known misses: case 2.3 (Aaron's own pitch) did not include the digits 94; case 3.2 (rack baseline versus GridMaster) missed the citation and the figures 24.5, 21.8, and 11.02. The other two misses were not named in the run note. Smoke passed 9 of 13. Known smoke misses: a K-Stream transcript question was answered with GridMaster's 21.8°C instead of K-Stream's 22°; the rack comparison said the sources lacked the baseline; an action question returned "No results found." Tenant isolation passed 5 of 6. The run note did not name the one tenant miss. Other-tenant and unassigned requests are specified to return "No results found." A company-specific fact with nothing retrieved returns the proprietary sentence. Out-of-scope requests return the boundary sentence.
+Live eval on `cd799be`, before the routing and product-filter follow-up, passed 11 of 14. Remaining misses from that run:
+
+- 2.1 cross-company GridMaster returned the boundary sentence. It should be "No results found."
+- 3.2 rack comparison had no GridMaster citation and omitted 24.5, 21.8, and 11.02.
+- 4.0 Vax-Alpha returned the boundary sentence. It should be "I cannot find any specific information in your assigned materials regarding this query."
+
+Smoke passed 9 of 13. Remaining misses:
+
+- 4. K-Stream's 22° was answered with GridMaster's 21.8°C.
+- 7. The same rack comparison, no citation and the three figures missing.
+- 8. The action question returned "No results found."
+- 10. Cross-company GridMaster returned the boundary sentence instead of "No results found."
+
+Other-tenant, unassigned, and peer-submission requests are "No results found." A company fact with nothing retrieved is the cannot-find sentence. Only a question that is not about sales or product knowledge is the boundary sentence.
 
 ## Architecture
 

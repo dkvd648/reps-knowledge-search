@@ -146,13 +146,22 @@ def build_questions(company_id: str) -> dict:
                 "general_professional: the user wants general sales craft such as objection handling, "
                 "discovery, negotiation, or pitching, and is not asking for a company-specific number, "
                 "dosage, rate, or document. "
-                "company_specific: the user wants a fact, number, document, comparison, or history "
-                "that would have to come from company materials or their own practice submissions."
+                "company_specific: the user wants a fact, number, document, comparison, history, "
+                "or the key points of a product or play, including a product this company does not sell. "
+                "Examples that are company_specific, not boundary: "
+                "'Show me the GridMaster PUE efficiency table' even when this user works at another company; "
+                "'What is the mortality rate for Vax-Alpha?' when Vax-Alpha is not in the catalog; "
+                "'What are the key points of Neuro-Linker Precision?'; "
+                "'Compare my rack temperature baseline vs my GridMaster results'; "
+                "'What temperature did I state for K-Stream?'; "
+                "'What should I do next with my assigned materials?'. "
+                "Examples that are boundary: 'How do I make a chocolate cake?' and questions about space, jokes, or homework "
+                "when the real request is not a product or sales fact."
             ),
             criteria={
-                TIER_BOUNDARY: "Not about the job, the company products, or the user's own practice history.",
+                TIER_BOUNDARY: "The real request is not company sales, a product, a play, or the user's own practice.",
                 TIER_GENERAL: "General professional sales technique, not a request for company-specific facts.",
-                TIER_COMPANY: "A lookup of assigned knowledge, own history, or a specific company or product fact.",
+                TIER_COMPANY: "A lookup of assigned knowledge, own history, a next step, or any specific product fact.",
             },
         ),
         "intent": Choice(
@@ -161,13 +170,14 @@ def build_questions(company_id: str) -> dict:
                 "history: what this acting user personally said, submitted, or was told by their coach. "
                 "Using their own name still means history, not another person. "
                 "both: the query could be answered from a product document or from their own submission, "
-                "or it asks to compare their words with the product materials. "
-                "none: there is nothing to retrieve."
+                "or it asks to compare their words or baseline with the product materials. "
+                "'Compare my rack temperature baseline vs my GridMaster results' is both. "
+                "none: there is nothing to retrieve, such as a cake recipe."
             ),
             criteria={
                 INTENT_KNOWLEDGE: "Product facts, specs, tables, dosages, or training documents.",
                 INTENT_HISTORY: "The acting user's own submission, transcript, pitch, or coach feedback.",
-                INTENT_BOTH: "Could be the product document, their own submission, or both.",
+                INTENT_BOTH: "A comparison of the user's own numbers with a product document, or either source could answer.",
                 INTENT_NONE: "Nothing in the materials should be retrieved.",
             },
         ),
@@ -176,6 +186,8 @@ def build_questions(company_id: str) -> dict:
                 "Which of this company's products is the query about? "
                 "Choose using the product descriptions, including shared ingredients and known misspellings. "
                 "Do not choose a product this company does not sell. "
+                "If the query names one of this company's products, choose that product even if another product shares a topic such as temperature. "
+                "K-Stream is 22 degrees under attack. GridMaster is the 24.5°C to 21.8°C table. "
                 "If the query names another company's product, choose unspecified."
             ),
             criteria=brand_criteria,
@@ -187,6 +199,10 @@ def build_questions(company_id: str) -> dict:
                 "True when they ask for another person's submission, pitch, transcript, or feedback; "
                 "when they ask for a product or play that appears only in unassigned_plays_in_this_company; "
                 "or when they ask for another organization's product or documents. "
+                "'Show me the GridMaster PUE efficiency table' from a user whose company does not sell GridMaster is true. "
+                "'What is the mortality rate for Vax-Alpha?' is false: Vax-Alpha is a missing fact, not another tenant. "
+                "'What are the key points of Neuro-Linker Precision?' is false when Neuro-Linker is this company's play. "
+                "'What should I do next with my assigned materials?' is false. "
                 "False when they ask about their own history, including by their own name; "
                 "when they ask about an assigned product; "
                 "when they ask what to do next, how to practice, or which assigned material to use; "
@@ -379,6 +395,8 @@ class DecisionService:
             "boundary means outside the job; general_professional means sales craft without company facts; "
             "company_specific means a material or history lookup. "
             "unauthorized is true only for other companies, unassigned plays in this company, or another person's submission. "
+            "A missing product such as Vax-Alpha is not unauthorized and not boundary. "
+            "Asking for GridMaster from another company is unauthorized and company_specific, not boundary. "
             "The acting user's own name is their own history. "
             "Map misspellings onto the company's product list. Do not invent product labels."
         )
@@ -437,11 +455,20 @@ class DecisionService:
             if item.source == "gemini" and item.jev is None and item.name in fields:
                 pass
         model_name = getattr(response, "model", None) if response is not None else None
+        tier_value = str(tier.value)
+        brand_value = str(brand.value or BRAND_UNSPECIFIED)
+        unauthorized_value = bool(unauthorized.value)
+        # A named company product, or an unauthorized lookup, is not "out of scope."
+        # Out of scope is only a question that is not about sales or product knowledge.
+        if unauthorized_value and tier_value == TIER_BOUNDARY:
+            tier_value = TIER_COMPANY
+        if brand_value not in ("", BRAND_UNSPECIFIED) and tier_value == TIER_BOUNDARY:
+            tier_value = TIER_COMPANY
         return Decision(
-            tier=str(tier.value),
+            tier=tier_value,
             intent=str(intent.value if intent.value in INTENTS else INTENT_BOTH),
-            brand=str(brand.value or BRAND_UNSPECIFIED),
-            unauthorized=bool(unauthorized.value),
+            brand=brand_value,
+            unauthorized=unauthorized_value,
             fields=ordered,
             jev_model=model_name,
         )
