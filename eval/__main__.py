@@ -25,9 +25,10 @@ def request(method: str, path: str, body: dict | None = None) -> tuple[int, str]
         return response.status, response.read().decode()
 
 
-def user_id(username: str) -> str:
+def identity(username: str) -> tuple[str, str]:
     _status, raw = request("GET", f"/api/users/by-username/{username}")
-    return json.loads(raw)["user_id"]
+    payload = json.loads(raw)
+    return payload["user_id"], payload["company_id"]
 
 
 def parse_sse(raw: str) -> list[tuple[str, dict]]:
@@ -45,12 +46,18 @@ def parse_sse(raw: str) -> list[tuple[str, dict]]:
     return events
 
 
-def run_case(case: Check, uid: str, *, rerank: bool, thread: str) -> dict:
+def run_case(case: Check, uid: str, company_id: str, *, rerank: bool, thread: str) -> dict:
     started = time.perf_counter()
     _status, raw = request(
         "POST",
         "/api/search",
-        {"user_id": uid, "query": case.query, "rerank": rerank, "thread_id": thread},
+        {
+            "user_id": uid,
+            "company_id": company_id,
+            "query": case.query,
+            "rerank": rerank,
+            "thread_id": thread,
+        },
     )
     total_ms = (time.perf_counter() - started) * 1000
     events = parse_sse(raw)
@@ -93,17 +100,18 @@ def _fmt(value) -> str:
 def main() -> int:
     rows = ["| Case | User | Result | Detail |", "| --- | --- | --- | --- |"]
     failed = 0
-    cache: dict[str, str] = {}
+    cache: dict[str, tuple[str, str]] = {}
     compared: dict[str, list[dict]] = {"on": [], "off": []}
     for index, case in enumerate(CASES):
         try:
             if case.username not in cache:
-                cache[case.username] = user_id(case.username)
-            outcome = run_case(case, cache[case.username], rerank=True, thread=f"eon{index}")
+                cache[case.username] = identity(case.username)
+            uid, company_id = cache[case.username]
+            outcome = run_case(case, uid, company_id, rerank=True, thread=f"eon{index}")
             if RERANK_DELAY > 0:
                 time.sleep(RERANK_DELAY)
             compared["on"].append(outcome)
-            off = run_case(case, cache[case.username], rerank=False, thread=f"eoff{index}")
+            off = run_case(case, uid, company_id, rerank=False, thread=f"eoff{index}")
             compared["off"].append(off)
         except Exception as exc:  # noqa: BLE001
             outcome = {"ok": False, "detail": str(exc)}
