@@ -17,4 +17,6 @@ langgraph==1.2.25
 langgraph-checkpoint-postgres==3.2.1
 psycopg[binary]==3.3.9
 cohere==7.3.2
+openai==3.66.0
+tiktoken==0.14.0
 pillow==13.0.0

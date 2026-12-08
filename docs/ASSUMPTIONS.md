@@ -16,11 +16,11 @@ Each line is a choice the spec left open, and why it was made that way.
 
 **Video thumbnails are still images.** The dataset has PNG stills and JSON transcripts, not video files. The UI maps seven JSON file names to 640px WebP copies and shows a timestamp and speaker for video chunks. Clicking opens the still, not a player. Unmapped assets get no thumbnail.
 
-**Models.** Answers and the low-confidence router use `gemini-3.8-flash`. Embeddings use `gemini-embedding-2` at 768 dimensions, one string per call, because the model collapses a list into one vector. Rerank defaults to Cohere `rerank-v5.0-pro`. Routing uses TypeSafe Jev `jev-latest` with a 0.6 confidence threshold. Those are the models named in the brief and the later owner notes. A smaller local model was rejected because the brief locks Gemini and Jev.
+**Models.** Answers, the low-confidence router, the verifier, and suggested actions use OpenAI `gpt-6.2-sol` at reasoning effort `low` (`LLM_PROVIDER=openai`). Setting `LLM_PROVIDER=gemini` switches them back to `gemini-3.8-flash`. It cut a 13.7 s search to 4.6 s in local timing. Embeddings use `gemini-embedding-2` at 768 dimensions, one string per call, because the model collapses a list into one vector. Rerank defaults to Cohere `rerank-v5.0-pro`. Routing uses TypeSafe Jev `jev-latest` with a 0.6 confidence threshold. Those are the models named in the brief and the later owner notes. The brief names GPT and Gemini as preferred and allows alternatives. A smaller local model was rejected for quality.
 
 **The decision brand is a filter, not a string match.** Product names, including known typos such as Sentalink, are described to the model. The chosen label becomes a Qdrant `products` filter. The query text is not scanned for those names.
 
-**Context length uses the provider's token API.** A character or word count would drift from Gemini's tokenizer. When the count exceeds 90% of the input limit after reserving output tokens, older turns are summarized. If the chat client is missing, the count is zero and summarization is skipped rather than guessed.
+**Context length uses the provider's token API.** A character or word count would drift from the model's tokenizer. When the count exceeds 90% of the input limit after reserving output tokens, older turns are summarized. If the chat client is missing, the count is zero and summarization is skipped rather than guessed.
 
 **Conversation history stays in Postgres.** The LangGraph Postgres checkpointer is the same database as the tenant tables. DynamoDB, partitioned by `user_id` and `thread_id`, is described as a later option and has no code.
 

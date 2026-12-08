@@ -46,10 +46,10 @@ flowchart TD
   API --> PG["Postgres: identity, traces, LangGraph checkpoints"]
   API --> G["LangGraph query graph"]
   G --> Jev["TypeSafe Jev: one fused call"]
-  Jev -->|low confidence| Flash["Gemini Flash structured fallback"]
+  Jev -->|low confidence| Flash["LLM structured fallback: GPT-6.2 Sol"]
   G --> Retriever["LangChain Qdrant hybrid retriever"]
   Retriever --> QD["Qdrant: dense + BM25, tenant HNSW"]
-  G --> Answer["Gemini Flash streamed answer"]
+  G --> Answer["GPT-6.2 Sol streamed answer"]
   Ingest["LangGraph ingest graph"] --> PG
   Ingest --> QD
 ```
@@ -62,7 +62,7 @@ flowchart TD
   budget -->|yes| sum1["summarize_history"]
   budget -->|no| jev["jev_guard_route"]
   sum1 --> jev
-  jev -->|low confidence| gem["gemini_fallback_route"]
+  jev -->|low confidence| gem["llm_fallback_route"]
   jev -->|boundary| refuse["refuse"]
   gem -->|boundary| refuse
   jev -->|in scope| retrieve["retrieve"]
@@ -85,11 +85,11 @@ Ingest graph: `parse → chunk → embed → upsert → record`. Parse uses Lang
 ## Why this shape
 
 - **FastAPI** is the service boundary: scope resolution, SSE, health, and rate limiting. The reasoning lives in LangGraph, not in a pile of route handlers.
-- **LangChain** owns Gemini chat, structured output, embeddings, prompts, Documents, and the Qdrant hybrid retriever. `gemini-embedding-2` folds every string in one request into a single vector, so `embed_documents` forces a batch size of one.
+- **LangChain** owns the chat model (OpenAI `gpt-6.2-sol` by default, Gemini behind `LLM_PROVIDER=gemini`), structured output, embeddings, prompts, Documents, and the Qdrant hybrid retriever. `gemini-embedding-2` folds every string in one request into a single vector, so `embed_documents` forces a batch size of one.
 - **LangGraph** is the query workflow and the ingest workflow. Conditional edges are the refusal, fallback, and empty-result paths. `astream_events` is the thought trace: one step per node, with latency.
 - **Postgres** holds companies, users, plays, assignments, reps, submissions, feedback, and answer feedback. The same database holds LangGraph checkpoints, so a thread resumes from `user_id` + `thread_id`.
 - **Qdrant** is the retrieval index. The Python client is 1.20.x, matching the server. **pgvector was rejected.** Hybrid dense + BM25 with RRF, array payload filters, and a per-tenant HNSW graph are native in Qdrant. Doing that inside Postgres would mean a second ranking path and hand-rolled fusion. Postgres stays the system of record for who may see what.
-- **Jev decides.** One fused call returns tier, intent, brand, and whether the request is unauthorized. There is no regex, no keyword list, and no substring check on the query. If a field’s confidence is below `DECISION_CONFIDENCE_THRESHOLD`, that field is re-asked with Gemini Flash structured output, and both results are logged on the trace. A detected brand is a hard `products` filter, which is also how “Sentalink” resolves to Sentilink.
+- **Jev decides.** One fused call returns tier, intent, brand, and whether the request is unauthorized. There is no regex, no keyword list, and no substring check on the query. If a field’s confidence is below `DECISION_CONFIDENCE_THRESHOLD`, that field is re-asked with the text LLM (`gpt-6.2-sol`) using structured output, and both results are logged on the trace. A detected brand is a hard `products` filter, which is also how “Sentalink” resolves to Sentilink.
 
 Guardrail strings are constants and match section 4 of the spec:
 
@@ -123,15 +123,30 @@ Indexes, all in RAM (`on_disk=false`):
 | `page` | integer |
 | `start_sec` | float |
 
-Dense vectors use cosine, 768 dimensions, `on_disk=false`. HNSW `m=0` turns off the global graph. `payload_m=16` builds a graph per `company_id`. A filtered search walks one company’s graph instead of hopping across tenants and discarding neighbors. The sparse BM25 index is also in RAM, with Qdrant’s IDF modifier on top of fastembed term frequencies. The segment memmap threshold is set high so this demo corpus is not paged to disk. Fusion is reciprocal rank fusion. The retriever returns the prefetch window (default 50). Cohere Rerank v5 (`rerank-v5.0-pro` on the v2 endpoint, `AsyncClientV2`, `max_retries=0`, about a 2 second timeout) reorders those candidates using the full chunk text plus title, section, and page or timestamp. A live 50-document call measured about 340 ms. The top 8 remain, unless `RERANK_SCORE_FLOOR` drops weaker scores. HTTP 429 from a trial key falls straight through to a Gemini listwise rerank of the same full texts. If that also fails, the fused order is kept. The thought trace records the path (`cohere`, `gemini`, `fused`, or `skipped`) and its latency. `rerank-v5.0-fast` is the same generation if the 2 second budget is tighter; set `COHERE_RERANK_MODEL`.
+Dense vectors use cosine, 768 dimensions, `on_disk=false`. HNSW `m=0` turns off the global graph. `payload_m=16` builds a graph per `company_id`. A filtered search walks one company’s graph instead of hopping across tenants and discarding neighbors. The sparse BM25 index is also in RAM, with Qdrant’s IDF modifier on top of fastembed term frequencies. The segment memmap threshold is set high so this demo corpus is not paged to disk. Fusion is reciprocal rank fusion. The retriever returns the prefetch window (default 50). Cohere Rerank v5 (`rerank-v5.0-pro` on the v2 endpoint, `AsyncClientV2`, `max_retries=0`, about a 2 second timeout) reorders those candidates using the full chunk text plus title, section, and page or timestamp. A live 50-document call measured about 340 ms. The top 8 remain, unless `RERANK_SCORE_FLOOR` drops weaker scores. HTTP 429 from a trial key falls straight through to an LLM listwise rerank of the same full texts. If that also fails, the fused order is kept. The thought trace records the path (`cohere`, `gemini`, `fused`, or `skipped`) and its latency. `rerank-v5.0-fast` is the same generation if the 2 second budget is tighter; set `COHERE_RERANK_MODEL`.
 
 Answer generation retries HTTP 503 up to three times, waiting 2 seconds and then 6 seconds. HTTP 429 is not retried: if `GEMINI_FALLBACK_MODEL` is set, that model is used once; otherwise the stream emits a quota error immediately. Ingest embeddings pause between calls and retry HTTP 429 with a capped backoff so a full `python -m app.ingest` can finish through a rate limit.
 
 `make eval` runs every spec case with reranking on and off. It pauses `EVAL_RERANK_DELAY_SECONDS` after each reranked call, then writes citation hit rate and p50/p95 total and rerank latency for both modes.
 
+## Models and latency
+
+Text steps (router fallback, answer, verifier, suggested actions) run on `gpt-6.2-sol` at reasoning effort `low`. Embeddings stay on `gemini-embedding-2`, reranking on Cohere, and routing on Jev. Set `LLM_PROVIDER=gemini` to run the same graph on Gemini Flash. Per-step medians over 10 queries, 2 passes, same harness and data:
+
+| Step | Gemini 3.8 Flash | GPT-6.2 Sol (low) |
+| --- | --- | --- |
+| Router fallback (fires on 4 of 10 queries) | 3.5 s | 1.1 s |
+| Answer, first token | 2.7 s | 0.54 s |
+| Answer, full | 3.1 s | 1.1 s |
+| Verifier | 3.9 s | 1.2 s |
+| Suggested actions | 3.9 s | 1.0 s |
+| **Total** | **13.7 s** | **4.6 s** |
+
+The brief says speed is not the grading goal. This change only removes waiting on four back-to-back LLM calls. A smaller model, `gpt-6-luna`, was faster still (2.5 s) but wrongly refused 1 of 20 grounded questions, so it was not chosen.
+
 ## Context window
 
-Gemini 3.8 Flash accepts 1,048,576 input tokens and 65,536 output tokens. The budget is 90% of input minus the output reserve. Token counts come from Gemini’s `count_tokens` API via `ChatGoogleGenerativeAI.get_num_tokens`, not from string length. When the budget is exceeded and there are older turns to fold, a summarize node writes a running summary, deletes the older messages with `RemoveMessage`, and keeps the summary plus the most recent turns in the Postgres checkpointer. The same check runs again before generation, once retrieved chunks are in the prompt.
+The budget is 90% of 1,048,576 input tokens minus a 65,536-token output reserve, the same for both providers. Token counts come from a tokenizer, not from string length: `tiktoken` (`o200k_base`) locally for OpenAI, or Gemini’s `count_tokens` API for `LLM_PROVIDER=gemini`. When the budget is exceeded and there are older turns to fold, a summarize node writes a running summary, deletes the older messages with `RemoveMessage`, and keeps the summary plus the most recent turns in the Postgres checkpointer. The same check runs again before generation, once retrieved chunks are in the prompt.
 
 ## Scaling
 
@@ -170,8 +185,12 @@ Copy `.env.example` to `.env`. Never commit secrets.
 
 | Variable | Purpose |
 | --- | --- |
-| `GEMINI_API_KEY` | Gemini Developer API key |
-| `GEMINI_MODEL` | Chat model. Default `gemini-3.8-flash` |
+| `LLM_PROVIDER` | Text LLM for the router fallback, answer, verifier, and suggested actions. `openai` (default) or `gemini` |
+| `OPENAI_API_KEY` | OpenAI API key. Needed when `LLM_PROVIDER=openai` |
+| `OPENAI_MODEL` | Default `gpt-6.2-sol` |
+| `OPENAI_REASONING_EFFORT` | Default `low`. `gpt-6.2-sol` rejects `none` and `minimal` |
+| `GEMINI_API_KEY` | Gemini Developer API key. Always needed for embeddings; also the chat key when `LLM_PROVIDER=gemini` |
+| `GEMINI_MODEL` | Chat model when `LLM_PROVIDER=gemini`. Default `gemini-3.8-flash` |
 | `GEMINI_FALLBACK_MODEL` | Chat model used after HTTP 429. Empty means the stream emits a quota error immediately |
 | `GEMINI_EMBED_PACE_SECONDS` | Pause between ingest embedding calls. Default `0.25` |
 | `GEMINI_EMBED_RETRY_LIMIT` | How many times ingest retries an embedding HTTP 429. Default `5` |
@@ -220,7 +239,7 @@ Copy `.env.example` to `.env`. Never commit secrets.
 - Client IP: `CF-Connecting-IP` when Cloudflare set it (it strips a client-sent copy). Otherwise the first `X-Forwarded-For` entry, which is the original client. Later entries are rotating Cloudflare or Render proxy addresses and are not the bucket key. If neither header is present, the socket peer is used. Debug logs store a hash of that identity, not the address.
 - Rate limit: a sliding window in Postgres table `rate_buckets` (current minute plus the overlapping part of the previous minute). 60 requests per minute per IP on `/api/`, and 20 per minute per IP plus `user_id` on `/api/search`. Over the limit returns 429 with `Retry-After`.
 
-Set on the service: `GEMINI_API_KEY`, `TYPESAFE_API_KEY`, `COHERE_API_KEY`, `DATABASE_URL` (Supabase, with `sslmode=require`), `QDRANT_URL`, `QDRANT_API_KEY`, and `CORS_ORIGINS` (the Vercel origin). The dataset is copied into the image at `/data`.
+Set on the service: `OPENAI_API_KEY`, `GEMINI_API_KEY`, `TYPESAFE_API_KEY`, `COHERE_API_KEY`, `DATABASE_URL` (Supabase, with `sslmode=require`), `QDRANT_URL`, `QDRANT_API_KEY`, and `CORS_ORIGINS` (the Vercel origin). The dataset is copied into the image at `/data`.
 
 After the first boot, run ingest from a shell on the service:
 

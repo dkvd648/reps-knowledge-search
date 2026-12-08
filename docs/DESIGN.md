@@ -41,9 +41,9 @@ The refusal strings are constants in `backend/app/guardrails.py` and match secti
 
 ## LangGraph, checkpoints, streaming, citations
 
-The query graph is `load_context`, optional `summarize_history`, `jev_guard_route`, optional `gemini_fallback_route`, then `retrieve`, `rerank`, optional `summarize`, `generate`, `cite_and_verify`, and `suggest_actions`, with `refuse` and `no_results` edges (`backend/app/graphs/query_graph.py`).
+The query graph is `load_context`, optional `summarize_history`, `jev_guard_route`, optional `llm_fallback_route`, then `retrieve`, `rerank`, optional `summarize`, `generate`, `cite_and_verify`, and `suggest_actions`, with `refuse` and `no_results` edges (`backend/app/graphs/query_graph.py`).
 
-`load_context` appends the user turn. Token counts use Gemini's count-tokens API. The budget is 90% of the 1,048,576 input limit after reserving the 65,536 output tokens. Over budget, a summary node writes a running summary, removes older turns, and keeps the summary plus the last few messages.
+`load_context` appends the user turn. Token counts use `tiktoken` (`o200k_base`) for OpenAI, or Gemini's count-tokens API when `LLM_PROVIDER=gemini`. The budget is 90% of the 1,048,576 input limit after reserving the 65,536 output tokens. Over budget, a summary node writes a running summary, removes older turns, and keeps the summary plus the last few messages.
 
 Checkpoints use `AsyncPostgresSaver` in the same Postgres database. The thread id is `{user_id}:{thread_id}`. A client thread id may not contain a colon or whitespace and must be at most 80 characters. History could move to DynamoDB later; that is documented as a tradeoff and is not implemented.
 

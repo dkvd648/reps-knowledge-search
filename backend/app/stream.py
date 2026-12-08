@@ -54,7 +54,7 @@ def _detail(node: str, output) -> dict:
             detail[key] = output[key]
     if node == "jev_guard_route" and output.get("decision"):
         detail["decision"] = output["decision"]
-    if node == "gemini_fallback_route" and output.get("decision"):
+    if node == "llm_fallback_route" and output.get("decision"):
         detail["decision"] = output["decision"]
     if "hits" in output:
         detail["hits"] = len(output["hits"])
