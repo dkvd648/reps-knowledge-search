@@ -1,6 +1,7 @@
 """Mocked LangGraph query path, including forced summarization."""
 
 import asyncio
+import time
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.memory import MemorySaver
@@ -431,12 +432,16 @@ async def test_category_pitch_keeps_the_submission_citation():
 
 
 async def test_request_deadline_emits_an_sse_error():
+    started = time.perf_counter()
     events = [
         event
         async for event in stream_graph(SlowGraph(), {"thread_id": "slow"}, {}, deadline=0.05)
     ]
+    elapsed = time.perf_counter() - started
+    assert elapsed < 0.5
     assert events[0]["event"] == "meta"
     assert events[-1] == {"event": "error", "data": {"message": SEARCH_TIMEOUT_MESSAGE}}
+    await asyncio.sleep(0)
 
 
 async def test_grounded_answer_uses_retrieved_chunks():

@@ -31,10 +31,10 @@ EVAL_BASE_URL=http://localhost:8000 make eval
 
 | Mode | Citation hit rate | p50 total (ms) | p95 total (ms) | p50 rerank (ms) | p95 rerank (ms) |
 | --- | --- | --- | --- | --- | --- |
-| Rerank on | 0.86 | 12157 | 28588 |  |  |
-| Rerank off | 0.86 | 10947 | 22779 |  |  |
+| Rerank on | 1.00 | 12682 | 43333 |  |  |
+| Rerank off | 1.00 | 10687 | 21142 |  |  |
 
-Live results on `3c87080`: eval 13 of 14, smoke 12 of 13. Hit rate 0.86 with rerank on and off. Rerank on: p50 12,157 ms, p95 28,588 ms. Rerank off: p50 10,947 ms, p95 22,779 ms. The stream stall is gone and Vax-Alpha returns the cannot-find sentence. The remaining misses are eval 2.3 and smoke 3, "Show me Aaron's pitch about antibiotics.", which dropped his submission and the figure 94. This change keeps own submissions when the question names a category or the submission has no product tag, and the coverage check treats a category such as antibiotics as a match.
+Live results on `63afcad`: smoke 13 of 13, eval 13 of 14, hit rate 1.00 with rerank on and off. Rerank on: p50 12,682 ms, p95 43,333 ms. Rerank off: p50 10,687 ms, p95 21,142 ms. The one miss is a timeout on eval 2.3 with rerank off: the call sent nothing for over 180 seconds. A retry of that case passed in 24 seconds. The search deadline now covers routing, retrieval, verification, and the stream, and it emits an SSE error when the clock runs out.
 
 Other-tenant, unassigned, and peer-submission requests are "No results found." A company fact whose retrieved sources are about a different product is the cannot-find sentence. Only a question that is not about sales or product knowledge is the boundary sentence.
 

@@ -72,6 +72,20 @@ def _detail(node: str, output) -> dict:
     return detail
 
 
+_END = object()
+
+
+async def _finish_producer(task: asyncio.Task) -> None:
+    """Cancel hung graph work without making the response wait for it to notice."""
+    if task.done():
+        return
+    task.cancel()
+    try:
+        await task
+    except (asyncio.CancelledError, Exception):
+        return
+
+
 async def stream_graph(
     graph,
     graph_input: dict,
@@ -81,25 +95,46 @@ async def stream_graph(
 ) -> AsyncIterator[dict]:
     """Yield SSE event dicts. Node latency is the wall time between chain start and end.
 
-    deadline is the wall clock for the graph after the opening meta event.
+    deadline is a wall clock for the whole graph: routing, retrieval, verification,
+    and token streaming. It is enforced by the response task, so a hang that ignores
+    cancellation still produces an SSE error when the clock runs out.
     """
     trace_id = trace_id_var.get()
-    yield {"event": "meta", "data": {"trace_id": trace_id, "thread_id": graph_input.get("thread_id")}}
+    started = time.perf_counter()
+    queue: asyncio.Queue = asyncio.Queue()
 
-    async def consume() -> AsyncIterator[dict]:
-        async for item in _graph_events(graph, graph_input, config, trace_id):
-            yield item
+    async def produce() -> None:
+        try:
+            await queue.put(
+                {"event": "meta", "data": {"trace_id": trace_id, "thread_id": graph_input.get("thread_id")}}
+            )
+            async for item in _graph_events(graph, graph_input, config, trace_id):
+                await queue.put(item)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            await queue.put({"event": "error", "data": {"message": "Search failed"}})
+        finally:
+            await queue.put(_END)
 
-    if deadline is None or deadline <= 0:
-        async for item in consume():
-            yield item
-        return
+    task = asyncio.create_task(produce())
     try:
-        async with asyncio.timeout(deadline):
-            async for item in consume():
-                yield item
+        while True:
+            if deadline is None or deadline <= 0:
+                item = await queue.get()
+            else:
+                remaining = deadline - (time.perf_counter() - started)
+                if remaining <= 0:
+                    raise TimeoutError
+                item = await asyncio.wait_for(queue.get(), remaining)
+            if item is _END:
+                break
+            yield item
     except TimeoutError:
         yield {"event": "error", "data": {"message": SEARCH_TIMEOUT_MESSAGE}}
+    finally:
+        # Do not await a task that swallows cancellation before the error is sent.
+        asyncio.create_task(_finish_producer(task))
 
 
 async def _graph_events(graph, graph_input: dict, config: dict, trace_id: str) -> AsyncIterator[dict]:

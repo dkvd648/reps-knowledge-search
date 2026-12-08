@@ -1,4 +1,28 @@
+from eval.__main__ import failed_mode, run_modes
 from eval.metrics import citation_hit, percentile, summarize
+
+
+class _Case:
+    def __init__(self, name):
+        self.name = name
+
+
+def test_rerank_off_error_stays_on_its_case():
+    def run(case, uid, company_id, *, rerank, thread):
+        if not rerank and case.name == "2.3":
+            raise TimeoutError("timed out")
+        return {"ok": True, "detail": "ok", "hit": True, "total_ms": 10, "rerank_ms": 1, "rerank_path": "fused"}
+
+    first_on, first_off = run_modes(run, _Case("2.3"), "user", "company", 0)
+    second_on, second_off = run_modes(run, _Case("2.3b"), "user", "company", 1)
+    assert first_on["ok"] is True
+    assert first_off["ok"] is False
+    assert first_off["detail"] == "timed out"
+    assert second_on["ok"] is True
+    assert second_off["ok"] is True
+    skipped = failed_mode(TimeoutError("timed out"))
+    assert skipped["hit"] is None
+    assert skipped["total_ms"] is None
 
 
 def test_percentiles():

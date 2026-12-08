@@ -1,6 +1,8 @@
 """FastAPI application. Scope is loaded from Postgres. Search streams a LangGraph run."""
 
+import asyncio
 import logging
+import time
 import uuid
 from contextlib import asynccontextmanager
 
@@ -16,6 +18,7 @@ from app.config import get_settings
 from app.db import dispose_db, get_db, get_session_factory, init_db
 from app.decision import DecisionService
 from app.graphs.query_graph import build_query_graph
+from app.guardrails import SEARCH_TIMEOUT_MESSAGE
 from app.identity import list_companies, list_users, load_desk, load_scope, load_scope_by_username
 from app.llm import build_chat, build_embeddings
 from app.logging_config import setup_logging, trace_id_var
@@ -236,28 +239,49 @@ async def search(body: SearchIn, session: AsyncSession = Depends(get_db)):
 
     async def generate(trace_id: str = current_trace):
         token = trace_id_var.set(trace_id)
+        started = time.perf_counter()
+        budget = settings.request_timeout_seconds
+        timed_out = False
         try:
             async for event in stream_graph(
                 app.state.graph,
                 graph_input,
                 config,
-                deadline=settings.request_timeout_seconds,
+                deadline=budget,
             ):
                 if event["event"] == "trace":
                     trace_events.append(event["data"])
+                if (
+                    event["event"] == "error"
+                    and (event.get("data") or {}).get("message") == SEARCH_TIMEOUT_MESSAGE
+                ):
+                    timed_out = True
                 yield sse(event["event"], event["data"])
-            factory = get_session_factory()
-            async with factory() as save_session:
-                save_session.add(
-                    SearchTrace(
-                        id=trace_id,
-                        user_id=scope.user_id,
-                        company_id=scope.company_id,
-                        query=body.query,
-                        events=trace_events,
+            if timed_out:
+                return
+
+            async def save_trace() -> None:
+                factory = get_session_factory()
+                async with factory() as save_session:
+                    save_session.add(
+                        SearchTrace(
+                            id=trace_id,
+                            user_id=scope.user_id,
+                            company_id=scope.company_id,
+                            query=body.query,
+                            events=trace_events,
+                        )
                     )
-                )
-                await save_session.commit()
+                    await save_session.commit()
+
+            remaining = budget - (time.perf_counter() - started)
+            if remaining <= 0:
+                yield sse("error", {"message": SEARCH_TIMEOUT_MESSAGE})
+                return
+            try:
+                await asyncio.wait_for(save_trace(), remaining)
+            except TimeoutError:
+                yield sse("error", {"message": SEARCH_TIMEOUT_MESSAGE})
         finally:
             trace_id_var.reset(token)
 
