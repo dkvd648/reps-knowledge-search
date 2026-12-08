@@ -12,7 +12,7 @@ The brief is implemented as a searchable, cited, multi-tenant demo. These cuts k
 
 **Rerank is one vendor call plus one fallback.** There is no in-process cross-encoder and no retry loop on Cohere 429.
 
-**Live results on `3c87080`.** Eval 13 of 14. Smoke 12 of 13. Hit rate 0.86 with rerank on and off. Rerank on: p50 12,157 ms, p95 28,588 ms. Rerank off: p50 10,947 ms, p95 22,779 ms. Stalls are gone and Vax-Alpha returns the cannot-find sentence. The remaining misses are eval 2.3 and smoke 3, Aaron's antibiotics pitch, which lost his submission and the figure 94. That filter is limited to a question that names a product, and an untagged submission still matches. A category such as antibiotics counts as coverage. K-Stream still excludes a different product's pitch.
+**Live results on `63afcad`.** Smoke 13 of 13. Eval 13 of 14. Hit rate 1.00 with rerank on and off. Rerank on: p50 12,682 ms, p95 43,333 ms. Rerank off: p50 10,687 ms, p95 21,142 ms. The one miss is eval 2.3 with rerank off, which sent nothing for over 180 seconds. A retry passed in 24 seconds. The 90 second deadline now wraps routing, retrieval, verification, and the stream, and the response emits an SSE error without waiting for a hung call to finish.
 
 **Body limit and rate limit are coarse.** The body limit trusts `Content-Length`. The rate limit is two minute buckets in Postgres, not a row per request. Both are enough to stop a trivial flood. A finer window would matter under sustained concurrent abuse.
 
@@ -20,4 +20,4 @@ The brief is implemented as a searchable, cited, multi-tenant demo. These cuts k
 
 ## With more time
 
-Replace the picker with a session, and keep using the same server-side scope. Add the verified-correction index. Generate thumbnails for every video and image, and play the transcript against a real media file when one exists. Move checkpoints to a store partitioned by user and thread once chat volume justifies a second database. The live table is in the README. The miss named above is the one this filter change addresses.
+Replace the picker with a session, and keep using the same server-side scope. Add the verified-correction index. Generate thumbnails for every video and image, and play the transcript against a real media file when one exists. Move checkpoints to a store partitioned by user and thread once chat volume justifies a second database. The live table is in the README. The miss named above is the request deadline this change closes.

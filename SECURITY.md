@@ -27,7 +27,7 @@ The desk endpoint `GET /api/companies/{company_id}/users/{user_id}/desk` (`backe
 
 `SearchIn` and `FeedbackIn` cap string lengths. Path and query ids use `Path` and `Query` length limits in `backend/app/main.py`. `BodyLimitMiddleware` in `backend/app/security.py` rejects a POST without `Content-Length` (411) and a body larger than `MAX_BODY_BYTES` (413, default 1 MiB).
 
-Gemini chat uses `llm_timeout_seconds` (`backend/app/llm.py`, default 30) for non-streaming calls. Answer streaming uses `stream_timeout_seconds` (default 45) around the whole generation call, and each search uses `request_timeout_seconds` (default 90). A timeout emits the SSE error "The search took too long. Please try again." Qdrant clients use `qdrant_timeout_seconds` (default 20) in `backend/app/qdrant_store.py` and `backend/app/main.py`. Cohere rerank uses `cohere_rerank_timeout_seconds` (default 2) with `max_retries=0` in `backend/app/rerank.py`.
+Gemini chat uses `llm_timeout_seconds` (`backend/app/llm.py`, default 30) for non-streaming calls. Answer streaming uses `stream_timeout_seconds` (default 45) around the whole generation call, and each search uses `request_timeout_seconds` (default 90) for routing, retrieval, verification, the stream, and the trace write. The response task enforces that clock, so a hang that ignores cancellation still emits the SSE error "The search took too long. Please try again." Qdrant clients use `qdrant_timeout_seconds` (default 20) in `backend/app/qdrant_store.py` and `backend/app/main.py`. Cohere rerank uses `cohere_rerank_timeout_seconds` (default 2) with `max_retries=0` in `backend/app/rerank.py`.
 
 ## Prompt injection
 

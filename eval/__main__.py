@@ -89,6 +89,33 @@ def run_case(case: Check, uid: str, company_id: str, *, rerank: bool, thread: st
     }
 
 
+def failed_mode(exc: BaseException) -> dict:
+    """One latency-table row for a mode that raised or never ran."""
+    return {
+        "ok": False,
+        "detail": str(exc),
+        "hit": None,
+        "total_ms": None,
+        "rerank_ms": None,
+        "rerank_path": None,
+    }
+
+
+def run_modes(run, case: Check, uid: str, company_id: str, index: int, *, between=None) -> tuple[dict, dict]:
+    """Run rerank on and rerank off. Each mode gets a row even when a call raises."""
+    try:
+        on = run(case, uid, company_id, rerank=True, thread=f"eon{index}")
+    except Exception as exc:  # noqa: BLE001 — the off row must still occupy this case
+        return failed_mode(exc), failed_mode(exc)
+    if between is not None:
+        between()
+    try:
+        off = run(case, uid, company_id, rerank=False, thread=f"eoff{index}")
+    except Exception as exc:  # noqa: BLE001
+        off = failed_mode(exc)
+    return on, off
+
+
 def _fmt(value) -> str:
     if value is None:
         return ""
@@ -102,19 +129,22 @@ def main() -> int:
     failed = 0
     cache: dict[str, tuple[str, str]] = {}
     compared: dict[str, list[dict]] = {"on": [], "off": []}
+    def pause() -> None:
+        if RERANK_DELAY > 0:
+            time.sleep(RERANK_DELAY)
+
     for index, case in enumerate(CASES):
         try:
             if case.username not in cache:
                 cache[case.username] = identity(case.username)
             uid, company_id = cache[case.username]
-            outcome = run_case(case, uid, company_id, rerank=True, thread=f"eon{index}")
-            if RERANK_DELAY > 0:
-                time.sleep(RERANK_DELAY)
-            compared["on"].append(outcome)
-            off = run_case(case, uid, company_id, rerank=False, thread=f"eoff{index}")
-            compared["off"].append(off)
         except Exception as exc:  # noqa: BLE001
-            outcome = {"ok": False, "detail": str(exc)}
+            on = off = failed_mode(exc)
+        else:
+            on, off = run_modes(run_case, case, uid, company_id, index, between=pause)
+        compared["on"].append(on)
+        compared["off"].append(off)
+        outcome = on if not on["ok"] else off if not off["ok"] else on
         if not outcome["ok"]:
             failed += 1
         rows.append(
