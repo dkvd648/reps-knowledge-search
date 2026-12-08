@@ -31,13 +31,10 @@ EVAL_BASE_URL=http://localhost:8000 make eval
 
 | Mode | Citation hit rate | p50 total (ms) | p95 total (ms) | p50 rerank (ms) | p95 rerank (ms) |
 | --- | --- | --- | --- | --- | --- |
-| Rerank on | 1.00 | 10820 | 111277 |  |  |
-| Rerank off | 1.00 | 11062 | 26122 |  |  |
+| Rerank on | 0.86 | 12157 | 28588 |  |  |
+| Rerank off | 0.86 | 10947 | 22779 |  |  |
 
-Live results on `4d0bb2a`: eval 13 of 14, smoke 12 of 13, hit rate 1.00 with rerank on and off. Rerank-on p95 is one 248 second stall during answer streaming on eval 4.general. The stream deadline (45 seconds) and the search deadline (90 seconds) bound that path and emit an SSE error instead of hanging. Remaining misses on that run:
-
-- Smoke 13. The same Vax-Alpha question that eval 4.0 answers with the cannot-find sentence still returned Amproxin figures.
-- Eval 4.general. "How do I handle price objections?" stalled for about 248 seconds while tokens were streaming.
+Live results on `3c87080`: eval 13 of 14, smoke 12 of 13. Hit rate 0.86 with rerank on and off. Rerank on: p50 12,157 ms, p95 28,588 ms. Rerank off: p50 10,947 ms, p95 22,779 ms. The stream stall is gone and Vax-Alpha returns the cannot-find sentence. The remaining misses are eval 2.3 and smoke 3, "Show me Aaron's pitch about antibiotics.", which dropped his submission and the figure 94. This change keeps own submissions when the question names a category or the submission has no product tag, and the coverage check treats a category such as antibiotics as a match.
 
 Other-tenant, unassigned, and peer-submission requests are "No results found." A company fact whose retrieved sources are about a different product is the cannot-find sentence. Only a question that is not about sales or product knowledge is the boundary sentence.
 

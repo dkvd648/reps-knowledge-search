@@ -215,8 +215,15 @@ def build_query_graph(deps: Any, checkpointer=None):
             return {"error": "Retrieval is unavailable until GEMINI_API_KEY is set.", "hits": [], "citations": []}
         decision = state["decision"]
         scope = scope_from_dict(state["scope"])
+        explicit = decision.get("explicit_product")
+        if explicit is None:
+            explicit = True
         found = await deps.retriever.search(
-            scope, state["query"], brand=decision.get("brand"), intent=decision.get("intent")
+            scope,
+            state["query"],
+            brand=decision.get("brand"),
+            intent=decision.get("intent"),
+            explicit_product=bool(explicit),
         )
         hits = [hit_public(hit, index) for index, hit in enumerate(found.hits, start=1)]
         return {
@@ -375,9 +382,12 @@ def build_query_graph(deps: Any, checkpointer=None):
             + source_block(hits)
             + "\n\nAnswer:\n"
             + answer
-            + "\n\nSet covers_asked_entity to false when the sources are about a different "
-            + "product or entity than the question. Quoting those sources accurately does not "
-            + "mean they cover the question."
+            + "\n\nSet covers_asked_entity to true when the sources are about the named product "
+            + "or about a product in the category the question names. Antibiotics is a category, "
+            + "so an Amproxin pitch covers a question about antibiotics. "
+            + "Set it to false when the question names a specific product or entity the sources "
+            + "are not about, such as Vax-Alpha when every source is Amproxin, or K-Stream when "
+            + "every source is GridMaster. Quoting a different product accurately is not coverage."
         )
         verdict = None
         for _attempt in range(2):

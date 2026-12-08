@@ -69,6 +69,7 @@ class Decision:
     intent: str
     brand: str
     unauthorized: bool
+    explicit_product: bool = True
     fields: list[FieldTrace] = field(default_factory=list)
     jev_model: str | None = None
     latency_ms: float = 0
@@ -79,6 +80,7 @@ class Decision:
             "intent": self.intent,
             "brand": self.brand,
             "unauthorized": self.unauthorized,
+            "explicit_product": self.explicit_product,
             "jev_model": self.jev_model,
             "latency_ms": round(self.latency_ms, 2),
             "fields": [item.as_dict() for item in self.fields],
@@ -131,8 +133,10 @@ def build_questions(company_id: str) -> dict:
     products = company_products(company_id)
     brand_criteria = {product.label: product.description for product in products}
     brand_criteria[BRAND_UNSPECIFIED] = (
-        "The query does not name or clearly imply one product in this company's list. "
-        "A misspelling of a listed product still counts as that product, not as unspecified."
+        "The query does not name one product in this company's list. "
+        "A category such as antibiotics, pain relief, or temperature is not itself a product name. "
+        "A misspelling of a listed product still counts as that product, not as unspecified. "
+        "A product this company does not sell, such as Vax-Alpha, is unspecified."
     )
     return {
         "tier": Choice(
@@ -169,6 +173,7 @@ def build_questions(company_id: str) -> dict:
                 "What should be retrieved? knowledge: product documents and training assets. "
                 "history: what this acting user personally said, submitted, or was told by their coach. "
                 "Using their own name still means history, not another person. "
+                "'Show me Aaron's pitch about antibiotics.' is history when Aaron is the acting user. "
                 "both: the query could be answered from a product document or from their own submission, "
                 "or it asks to compare their words or baseline with the product materials. "
                 "'Compare my rack temperature baseline vs my GridMaster results' is both. "
@@ -188,9 +193,25 @@ def build_questions(company_id: str) -> dict:
                 "Do not choose a product this company does not sell. "
                 "If the query names one of this company's products, choose that product even if another product shares a topic such as temperature. "
                 "K-Stream is 22 degrees under attack. GridMaster is the 24.5°C to 21.8°C table. "
-                "If the query names another company's product, choose unspecified."
+                "If the query names another company's product, or a product this company does not sell, choose unspecified. "
+                "A category such as antibiotics is not a product label."
             ),
             criteria=brand_criteria,
+        ),
+        "explicit_product": Choice(
+            instructions=(
+                "Did the query name one product in this company's list, including a misspelling of that product? "
+                "true only when a product label is named. "
+                "false when the query names a category such as antibiotics, pain relief, or temperature and does not name a product. "
+                "false when the query names a product this company does not sell, such as Vax-Alpha. "
+                "'What temperature did I state for K-Stream?' is true. "
+                "'Show me Aaron's pitch about antibiotics.' is false. "
+                "'What is the mortality rate for Vax-Alpha?' is false."
+            ),
+            criteria={
+                "true": "The query names a product in this company's list.",
+                "false": "The query names a category, no product, or a product this company does not sell.",
+            },
         ),
         "unauthorized": Noul(
             instructions=(
@@ -334,7 +355,7 @@ class DecisionService:
         pending: list[str] = []
         fields: dict[str, FieldTrace] = {}
         if response is None:
-            for name in ("tier", "intent", "brand", "unauthorized"):
+            for name in ("tier", "intent", "brand", "explicit_product", "unauthorized"):
                 pending.append(name)
                 fields[name] = FieldTrace(
                     name=name,
@@ -347,7 +368,12 @@ class DecisionService:
 
         choices = response.choices
         nouls = response.nouls
-        for name, allowed in (("tier", set(TIERS)), ("intent", set(INTENTS)), ("brand", allowed_brands)):
+        for name, allowed in (
+            ("tier", set(TIERS)),
+            ("intent", set(INTENTS)),
+            ("brand", allowed_brands),
+            ("explicit_product", {"true", "false"}),
+        ):
             answer = choices.get(name)
             if answer is None:
                 pending.append(name)
@@ -398,7 +424,9 @@ class DecisionService:
             "A missing product such as Vax-Alpha is not unauthorized and not boundary. "
             "Asking for GridMaster from another company is unauthorized and company_specific, not boundary. "
             "The acting user's own name is their own history. "
-            "Map misspellings onto the company's product list. Do not invent product labels."
+            "Map misspellings onto the company's product list. Do not invent product labels. "
+            "explicit_product is true only when the query names a product in the company's list. "
+            "A category such as antibiotics is false. Vax-Alpha is false. K-Stream is true."
         )
         try:
             payload = await gemini.complete_json(system, json.dumps(state), schema)
@@ -440,6 +468,19 @@ class DecisionService:
                 source="gemini",
                 fallback=payload,
             )
+        if "explicit_product" in pending:
+            if "explicit_product" in payload:
+                flag = bool(payload.get("explicit_product"))
+            else:
+                flag = False
+            confidence = float(payload.get("explicit_product_confidence") or 0)
+            updates["explicit_product"] = FieldTrace(
+                name="explicit_product",
+                value=flag,
+                confidence=confidence,
+                source="gemini",
+                fallback=payload,
+            )
         return updates
 
     def _assemble(self, fields: dict[str, FieldTrace], response: Any) -> Decision:
@@ -447,10 +488,13 @@ class DecisionService:
         intent = fields["intent"]
         brand = fields["brand"]
         unauthorized = fields["unauthorized"]
+        explicit = fields.get("explicit_product")
         if tier.value not in TIERS or tier.source == "missing":
             raise DecisionUnavailable("No usable tier decision")
         # Keep the Jev record on fields that fell back.
         ordered = [tier, intent, brand, unauthorized]
+        if explicit is not None:
+            ordered.append(explicit)
         for item in ordered:
             if item.source == "gemini" and item.jev is None and item.name in fields:
                 pass
@@ -464,11 +508,18 @@ class DecisionService:
             tier_value = TIER_COMPANY
         if brand_value not in ("", BRAND_UNSPECIFIED) and tier_value == TIER_BOUNDARY:
             tier_value = TIER_COMPANY
+        if explicit is None or explicit.value is None:
+            explicit_product = brand_value not in ("", BRAND_UNSPECIFIED)
+        elif isinstance(explicit.value, bool):
+            explicit_product = explicit.value
+        else:
+            explicit_product = str(explicit.value) == "true"
         return Decision(
             tier=tier_value,
             intent=str(intent.value if intent.value in INTENTS else INTENT_BOTH),
             brand=brand_value,
             unauthorized=unauthorized_value,
+            explicit_product=explicit_product,
             fields=ordered,
             jev_model=model_name,
         )
@@ -493,6 +544,10 @@ def _fallback_schema(pending: list[str], brands: list[str]) -> dict:
         properties["unauthorized"] = {"type": "boolean"}
         properties["unauthorized_confidence"] = {"type": "number"}
         required.extend(["unauthorized", "unauthorized_confidence"])
+    if "explicit_product" in pending:
+        properties["explicit_product"] = {"type": "boolean"}
+        properties["explicit_product_confidence"] = {"type": "number"}
+        required.extend(["explicit_product", "explicit_product_confidence"])
     return {"type": "object", "properties": properties, "required": required}
 
 

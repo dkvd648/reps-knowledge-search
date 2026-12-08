@@ -10,6 +10,7 @@ from app.config import Settings
 from app.decision import DecisionService
 from app.graphs.query_graph import build_query_graph
 from app.guardrails import BOUNDARY_MESSAGE, NO_RESULTS_MESSAGE, PROPRIETARY_MESSAGE, SEARCH_TIMEOUT_MESSAGE
+from app.prompts import VERIFY_SCHEMA
 from app.stream import stream_graph
 from app.retrieval import Hit, Retrieval
 from app.summarize import should_summarize, summary_update
@@ -110,7 +111,7 @@ class FakeRetriever:
         self.calls = 0
         self._hits = hits or []
 
-    async def search(self, scope, query, *, brand, intent):
+    async def search(self, scope, query, *, brand, intent, explicit_product=True):
         self.calls += 1
         return Retrieval(
             hits=self._hits,
@@ -355,6 +356,78 @@ class SlowGraph:
 
     async def aget_state(self, config):
         return None
+
+
+def test_coverage_schema_accepts_a_category_and_rejects_a_different_product():
+    description = VERIFY_SCHEMA["properties"]["covers_asked_entity"]["description"]
+    assert "category" in description
+    assert "antibiotics" in description
+    assert "Vax-Alpha" in description
+    assert "K-Stream" in description
+
+
+class CategoryChat(CoverageChat):
+    def model_copy(self, update=None):
+        copied = CategoryChat()
+        copied.temperature = (update or {}).get("temperature", self.temperature)
+        copied.checks = self.checks
+        return copied
+
+    def with_structured_output(self, schema, method=None):
+        parent = self
+
+        class Bound:
+            async def ainvoke(self, prompt):
+                if "grounded" in schema.get("properties", {}):
+                    parent.checks.append((parent.temperature, method, str(prompt)))
+                    return {
+                        "grounded": True,
+                        "answers_from_sources": True,
+                        "covers_asked_entity": True,
+                        "used_citations": [1],
+                    }
+                return {"rep_ids": ["rep-vel-001"]}
+
+        return Bound()
+
+    async def astream(self, messages, config=None):
+        yield Chunk("The eradication rate is 94 percent. [1]")
+
+
+def _aaron_pitch():
+    return Hit(
+        0.9,
+        {
+            "text": "Regarding Amproxin, it showed a 94 percent eradication rate.",
+            "snippet": "94 percent eradication rate",
+            "citation_label": "vel_user_sub_002.json",
+            "file_name": "vel_user_sub_002.json",
+            "asset_title": "Amproxin Pitch",
+            "products": [],
+            "visibility": "private",
+            "owner_user_id": "user-1",
+            "company_id": "comp-veldra-001",
+        },
+    )
+
+
+async def test_category_pitch_keeps_the_submission_citation():
+    chat = CategoryChat()
+    result = await _run(
+        FakeJev(JevResponse("company_specific", intent="history", brand="Amproxin")),
+        FakeRetriever([_aaron_pitch()]),
+        chat,
+        "antibiotics",
+        query="Show me Aaron's pitch about antibiotics.",
+    )
+    assert "94" in result["answer"]
+    assert result["route"] == "grounded"
+    assert result["citations"][0]["file_name"] == "vel_user_sub_002.json"
+    assert chat.checks
+    _temperature, method, prompt = chat.checks[0]
+    assert method == "json_schema"
+    assert "antibiotics" in prompt
+    assert "category" in prompt
 
 
 async def test_request_deadline_emits_an_sse_error():

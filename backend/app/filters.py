@@ -22,11 +22,42 @@ from app.guardrails import BRAND_UNSPECIFIED, INTENT_HISTORY, INTENT_KNOWLEDGE
 from app.scope import UserScope
 
 
+def _own_submission_filter(
+    scope: UserScope,
+    *,
+    brand: str | None,
+    explicit_product: bool,
+) -> models.Filter:
+    """Own submissions stay visible when the question names no product or the chunk has no product tag.
+
+    A named product still excludes a submission tagged with a different product, so a K-Stream
+    question does not answer from a GridMaster pitch.
+    """
+    must: list[models.FieldCondition | models.Filter] = [
+        models.FieldCondition(key="visibility", match=models.MatchValue(value="private")),
+        models.FieldCondition(key="owner_user_id", match=models.MatchValue(value=scope.user_id)),
+    ]
+    if not explicit_product or not brand or brand == BRAND_UNSPECIFIED:
+        return models.Filter(must=must)
+    return models.Filter(
+        must=must,
+        min_should=models.MinShould(
+            min_count=1,
+            conditions=[
+                models.FieldCondition(key="products", match=models.MatchAny(any=[brand])),
+                models.IsEmptyCondition(is_empty=models.PayloadField(key="products")),
+                models.IsNullCondition(is_null=models.PayloadField(key="products")),
+            ],
+        ),
+    )
+
+
 def build_search_filter(
     scope: UserScope,
     *,
     brand: str | None,
     intent: str,
+    explicit_product: bool = True,
 ) -> models.Filter:
     if not scope.company_id:
         raise ValueError("Refusing to build a filter without a company_id")
@@ -52,17 +83,11 @@ def build_search_filter(
             models.FieldCondition(key="products", match=models.MatchAny(any=[brand]))
         )
 
-    private_must: list[models.FieldCondition | models.Filter] = [
-        models.FieldCondition(key="visibility", match=models.MatchValue(value="private")),
-        models.FieldCondition(key="owner_user_id", match=models.MatchValue(value=scope.user_id)),
-    ]
-    # Own submissions are tagged with the play's product. A K-Stream question
-    # must not be answered from a GridMaster pitch the same person recorded.
-    if brand and brand != BRAND_UNSPECIFIED and intent != INTENT_KNOWLEDGE:
-        private_must.append(
-            models.FieldCondition(key="products", match=models.MatchAny(any=[brand]))
-        )
-    private_branch = models.Filter(must=private_must)
+    private_branch = _own_submission_filter(
+        scope,
+        brand=None if intent == INTENT_KNOWLEDGE else brand,
+        explicit_product=explicit_product,
+    )
     access = models.Filter(should=[models.Filter(must=shared_must), private_branch])
 
     must: list[models.Condition] = [
@@ -78,7 +103,13 @@ def build_search_filter(
     return models.Filter(must=must)
 
 
-def filter_summary(scope: UserScope, *, brand: str | None, intent: str) -> dict:
+def filter_summary(
+    scope: UserScope,
+    *,
+    brand: str | None,
+    intent: str,
+    explicit_product: bool = True,
+) -> dict:
     visibility = "any"
     if intent == INTENT_HISTORY:
         visibility = "private"
@@ -90,5 +121,6 @@ def filter_summary(scope: UserScope, *, brand: str | None, intent: str) -> dict:
         "owner_user_id": scope.user_id,
         "brand": brand or BRAND_UNSPECIFIED,
         "intent": intent,
+        "explicit_product": explicit_product,
         "visibility": visibility,
     }
