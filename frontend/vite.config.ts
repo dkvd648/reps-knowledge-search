@@ -10,6 +10,8 @@ export default defineConfig(({ mode }) => {
   const target = env.DEV_API_PROXY;
   return {
     plugins: [react()],
+    // Emit every asset as a file. Inlined data: fonts would be blocked by the CSP (font-src 'self').
+    build: { assetsInlineLimit: 0 },
     server: {
       host: "0.0.0.0",
       port: 5173,
