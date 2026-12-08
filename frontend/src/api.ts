@@ -6,6 +6,35 @@ function trimSlash(value: string): string {
   return value.slice(0, end);
 }
 
+export class ApiError extends Error {
+  status: number;
+  retryAfter: number | null;
+
+  constructor(message: string, status: number, retryAfter: number | null = null) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
+function detailOf(body: string): string {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (parsed && typeof parsed === "object" && "detail" in parsed && typeof parsed.detail === "string") {
+      return parsed.detail;
+    }
+  } catch {
+    return body;
+  }
+  return body;
+}
+
+function retryAfterOf(response: Response): number | null {
+  const value = Number(response.headers.get("Retry-After"));
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
 export interface Company {
   id: string;
   name: string;
@@ -109,19 +138,19 @@ export interface StreamHandlers {
 
 export async function getCompanies(): Promise<Company[]> {
   const response = await fetch(`${API_URL}/api/companies`);
-  if (!response.ok) throw new Error("Could not load companies");
+  if (!response.ok) throw new ApiError("Could not load companies", response.status);
   return response.json();
 }
 
 export async function getUsers(companyId: string): Promise<User[]> {
   const response = await fetch(`${API_URL}/api/companies/${companyId}/users`);
-  if (!response.ok) throw new Error("Could not load users");
+  if (!response.ok) throw new ApiError("Could not load users", response.status);
   return response.json();
 }
 
 export async function getDesk(companyId: string, userId: string): Promise<Desk> {
   const response = await fetch(`${API_URL}/api/companies/${companyId}/users/${userId}/desk`);
-  if (!response.ok) throw new Error("Could not load this rep");
+  if (!response.ok) throw new ApiError("Could not load this rep", response.status);
   return response.json();
 }
 
@@ -147,7 +176,7 @@ export async function streamSearch(
   });
   if (!response.ok || !response.body) {
     const detail = await response.text();
-    throw new Error(detail || "Search failed");
+    throw new ApiError(detailOf(detail) || "Search failed", response.status, retryAfterOf(response));
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();

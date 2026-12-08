@@ -1,7 +1,27 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 
-export default defineConfig({
-  plugins: [react()],
-  server: { host: "0.0.0.0", port: 5173 },
+// Optional dev proxy: set DEV_API_PROXY=https://host to reach a remote API from localhost
+// without changing backend CORS. Point VITE_API_URL at http://localhost:5173/remote-api.
+const PROXY_PREFIX = "/remote-api";
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+  const target = env.DEV_API_PROXY;
+  return {
+    plugins: [react()],
+    server: {
+      host: "0.0.0.0",
+      port: 5173,
+      proxy: target
+        ? {
+            [PROXY_PREFIX]: {
+              target,
+              changeOrigin: true,
+              rewrite: (path: string) => path.slice(PROXY_PREFIX.length),
+            },
+          }
+        : undefined,
+    },
+  };
 });
