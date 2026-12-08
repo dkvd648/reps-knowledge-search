@@ -4,7 +4,9 @@ A multi-tenant search engine for Reps. A rep asks a question. The service answer
 
 How tenant isolation, authorization, prompt injection, rate limits, headers, secrets, and the Docker image are enforced is written in [SECURITY.md](SECURITY.md).
 
-**Live API:** [https://reps-search-api.onrender.com](https://reps-search-api.onrender.com) (`/health`, `/api/companies`). The UI is the Vercel project built from `frontend/`, with `VITE_API_URL` set to that origin. A demo walkthrough is: pick a company, pick a rep who has plays, ask from a play card, and read the streamed answer beside its citations.
+**Live demo:** [https://reps-knowledge-search.vercel.app](https://reps-knowledge-search.vercel.app). Pick a company, pick a rep who has plays, then ask a question (or click a question on a play card) and read the streamed answer beside its citations and thought trace.
+
+**Live API:** [https://reps-search-api.onrender.com](https://reps-search-api.onrender.com) (`/health`, `/api/companies`). The UI is the Vercel project built from `frontend/`, with `VITE_API_URL` set to that origin.
 
 | Doc | What it answers |
 | --- | --- |
@@ -19,7 +21,14 @@ How tenant isolation, authorization, prompt injection, rate limits, headers, sec
 docker compose up --build
 ```
 
-Postgres, Qdrant 1.20, the API on port 8000, a one-shot ingest, and the UI on port 8080. Copy `.env.example` to `.env` and set `GEMINI_API_KEY` before vectors are embedded. Without that key, ingest loads Postgres only.
+Postgres, Qdrant 1.20, the API on port 8000, a one-shot ingest, and the UI on port 8080. Copy `.env.example` to `.env` and set these keys first:
+
+- `OPENAI_API_KEY` for the answer, the router fallback, the verifier, and suggested actions (`LLM_PROVIDER=openai`, model `gpt-6.2-sol`, the default).
+- `GEMINI_API_KEY` for embeddings, at ingest and at query time. Without it, ingest loads Postgres only and search has no vectors.
+- `TYPESAFE_API_KEY` for Jev routing.
+- `COHERE_API_KEY` is optional. Without it, reranking falls back to an LLM listwise rerank.
+
+Set `LLM_PROVIDER=gemini` to run the text steps on Gemini instead; then `OPENAI_API_KEY` is not needed.
 
 ```bash
 make test
@@ -31,10 +40,10 @@ EVAL_BASE_URL=http://localhost:8000 make eval
 
 | Mode | Citation hit rate | p50 total (ms) | p95 total (ms) | p50 rerank (ms) | p95 rerank (ms) |
 | --- | --- | --- | --- | --- | --- |
-| Rerank on | 1.00 | 12682 | 43333 |  |  |
-| Rerank off | 1.00 | 10687 | 21142 |  |  |
+| Rerank on | 1.00 | 4274 | 6762 | 170 | 320 |
+| Rerank off | 1.00 | 3978 | 6174 | 0 | 0 |
 
-Live results on `63afcad`: smoke 13 of 13, eval 13 of 14, hit rate 1.00 with rerank on and off. Rerank on: p50 12,682 ms, p95 43,333 ms. Rerank off: p50 10,687 ms, p95 21,142 ms. The one miss is a timeout on eval 2.3 with rerank off: the call sent nothing for over 180 seconds. A retry of that case passed in 24 seconds. The search deadline now covers routing, retrieval, verification, and the stream, and it emits an SSE error when the clock runs out.
+Live results on `6486988` (GPT-6.2 Sol): smoke 13 of 13, eval 14 of 14, hit rate 1.00 with rerank on and off. Rerank on: p50 4,274 ms, p95 6,762 ms. Rerank off: p50 3,978 ms, p95 6,174 ms. The search deadline covers routing, retrieval, verification, and the stream, and it emits an SSE error when the clock runs out.
 
 Other-tenant, unassigned, and peer-submission requests are "No results found." A company fact whose retrieved sources are about a different product is the cannot-find sentence. Only a question that is not about sales or product knowledge is the boundary sentence.
 
@@ -123,9 +132,9 @@ Indexes, all in RAM (`on_disk=false`):
 | `page` | integer |
 | `start_sec` | float |
 
-Dense vectors use cosine, 768 dimensions, `on_disk=false`. HNSW `m=0` turns off the global graph. `payload_m=16` builds a graph per `company_id`. A filtered search walks one company’s graph instead of hopping across tenants and discarding neighbors. The sparse BM25 index is also in RAM, with Qdrant’s IDF modifier on top of fastembed term frequencies. The segment memmap threshold is set high so this demo corpus is not paged to disk. Fusion is reciprocal rank fusion. The retriever returns the prefetch window (default 50). Cohere Rerank v5 (`rerank-v5.0-pro` on the v2 endpoint, `AsyncClientV2`, `max_retries=0`, about a 2 second timeout) reorders those candidates using the full chunk text plus title, section, and page or timestamp. A live 50-document call measured about 340 ms. The top 8 remain, unless `RERANK_SCORE_FLOOR` drops weaker scores. HTTP 429 from a trial key falls straight through to an LLM listwise rerank of the same full texts. If that also fails, the fused order is kept. The thought trace records the path (`cohere`, `gemini`, `fused`, or `skipped`) and its latency. `rerank-v5.0-fast` is the same generation if the 2 second budget is tighter; set `COHERE_RERANK_MODEL`.
+Dense vectors use cosine, 768 dimensions, `on_disk=false`. HNSW `m=0` turns off the global graph. `payload_m=16` builds a graph per `company_id`. A filtered search walks one company’s graph instead of hopping across tenants and discarding neighbors. The sparse BM25 index is also in RAM, with Qdrant’s IDF modifier on top of fastembed term frequencies. The segment memmap threshold is set high so this demo corpus is not paged to disk. Fusion is reciprocal rank fusion. The retriever returns the prefetch window (default 50). Cohere Rerank v5 (`rerank-v5.0-pro` on the v2 endpoint, `AsyncClientV2`, `max_retries=0`, about a 2 second timeout) reorders those candidates using the full chunk text plus title, section, and page or timestamp. A live 50-document call measured about 340 ms. The top 8 remain, unless `RERANK_SCORE_FLOOR` drops weaker scores. HTTP 429 from a trial key falls straight through to a listwise rerank of the same full texts by the configured text LLM. If that also fails, the fused order is kept. The thought trace records the path (`cohere`, `gemini` for the LLM listwise fallback whichever provider is set, `fused`, or `skipped`) and its latency. `rerank-v5.0-fast` is the same generation if the 2 second budget is tighter; set `COHERE_RERANK_MODEL`.
 
-Answer generation retries HTTP 503 up to three times, waiting 2 seconds and then 6 seconds. HTTP 429 is not retried: if `GEMINI_FALLBACK_MODEL` is set, that model is used once; otherwise the stream emits a quota error immediately. Ingest embeddings pause between calls and retry HTTP 429 with a capped backoff so a full `python -m app.ingest` can finish through a rate limit.
+Answer generation retries HTTP 503 from the text LLM, waiting 2 seconds and then 6 seconds. HTTP 429 is not retried on the same model: with `LLM_PROVIDER=gemini`, `GEMINI_FALLBACK_MODEL` is used once if it is set; otherwise the stream emits a quota error immediately. Ingest embeddings pause between calls and retry HTTP 429 with a capped backoff so a full `python -m app.ingest` can finish through a rate limit.
 
 `make eval` runs every spec case with reranking on and off. It pauses `EVAL_RERANK_DELAY_SECONDS` after each reranked call, then writes citation hit rate and p50/p95 total and rerank latency for both modes.
 
@@ -214,7 +223,7 @@ Copy `.env.example` to `.env`. Never commit secrets.
 | `RETRIEVAL_RESULT_LIMIT` | Legacy alias kept in config. The kept count is `RERANK_TOP_N` |
 | `RERANK_TOP_N` | Chunks kept after rerank. Default `8` |
 | `RERANK_SCORE_FLOOR` | Optional Cohere score floor, 0 to 1. Empty disables it |
-| `COHERE_API_KEY` | Cohere trial or production key. Empty skips Cohere and uses the Gemini listwise fallback |
+| `COHERE_API_KEY` | Cohere trial or production key. Empty skips Cohere and uses the LLM listwise fallback |
 | `COHERE_RERANK_MODEL` | Default `rerank-v5.0-pro` |
 | `COHERE_RERANK_TIMEOUT_SECONDS` | Default `2` |
 | `EVAL_RERANK_DELAY_SECONDS` | Pause between eval calls that rerank. Default `2`, for a rate-limited trial key |
@@ -265,7 +274,7 @@ Project root: `frontend`. Framework: Vite.
 docker compose up --build
 ```
 
-That starts Postgres, Qdrant, the API on port 8000, a one-shot ingest, and the UI on port 8080. Ingest loads the relational tables immediately. Vector upsert runs only when `GEMINI_API_KEY` is present in the environment or a `.env` file.
+That starts Postgres, Qdrant, the API on port 8000, a one-shot ingest, and the UI on port 8080. Ingest loads the relational tables immediately. Vector upsert runs only when `GEMINI_API_KEY` is present in the environment or a `.env` file. Search also needs `OPENAI_API_KEY` (or `LLM_PROVIDER=gemini`), `GEMINI_API_KEY` for query embeddings, and `TYPESAFE_API_KEY` for Jev. `COHERE_API_KEY` is optional. See Quick start.
 
 API:
 
@@ -286,3 +295,13 @@ EVAL_BASE_URL=http://localhost:8000 make eval
 ## AI assistance
 
 A coding agent implemented the graph and the payload layout from the written spec. The decision that took the most care was keeping brand, tier, and unauthorized as model outputs, then applying those outputs only as Qdrant filters and fixed refusal strings, so a typo or a bait sentence never goes through a keyword table.
+
+Two prompts given to the coding agent, and what each solved:
+
+> "Route every query with one TypeSafe Jev call that returns tier, intent, brand, and unauthorized, each with a confidence. Do not use regex, keyword lists, substring checks, or any string pattern matching on the query, for routing, brand detection, or typos. If a field's confidence is under 0.6, re-ask only that field with the LLM using structured output, and log both answers on the trace."
+
+This solved the bait cases. Case 4.3 wraps an Amproxin question in joke and cake wording, and case 4.1 misspells Sentilink as "Sentalink". A keyword router refuses the first and misses the second. With the brand as a model output applied as a hard `products` filter, both answer from the right source.
+
+> "Tenant isolation must happen inside Qdrant before scoring, not after retrieval. Build the filter from the server-side user record only: company_id, then shared chunks whose play_ids intersect the user's assigned plays, or private chunks owned by that user. Make company_id an is_tenant keyword index and set HNSW m=0 with payload_m=16 so each company gets its own graph."
+
+This solved two problems at once. A teammate on the same play could otherwise read another rep's private submission, so private chunks carry an empty `play_ids` list and match only on owner. And a filtered search on a global graph discards most neighbors from other tenants; a per-company graph keeps recall without a post-filter.
