@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -31,6 +32,14 @@ class Settings(BaseSettings):
     gemini_fallback_model: str = ""
     gemini_embed_pace_seconds: float = 0.25
     gemini_embed_retry_limit: int = 5
+    # Text-LLM provider for the router fallback, generation, verifier, and suggest-actions.
+    # "openai" uses openai_model through the OpenAI SDK; "gemini" keeps gemini_model.
+    # Embeddings stay on Gemini and reranking stays on Cohere either way.
+    llm_provider: Literal["gemini", "openai"] = "openai"
+    openai_api_key: str = ""
+    openai_model: str = "gpt-6.2-sol"
+    # gpt-6.2-sol accepts low, medium, high, xhigh, max. Empty uses the model default.
+    openai_reasoning_effort: str = "low"
     embedding_model: str = "gemini-embedding-2"
     embedding_dimensionality: int = 768
 
@@ -109,6 +118,12 @@ class Settings(BaseSettings):
     @property
     def raw_path(self) -> Path:
         return self.data_path / "raw_assets"
+
+    def llm_ready(self) -> bool:
+        """True when the configured text-LLM provider has its API key."""
+        if self.llm_provider == "openai":
+            return bool(self.openai_api_key)
+        return bool(self.gemini_api_key)
 
     def token_budget(self) -> int:
         usable = self.gemini_input_token_limit - self.gemini_output_token_reserve

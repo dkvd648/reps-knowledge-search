@@ -1,4 +1,4 @@
-"""LangChain Gemini chat and one-input embeddings.
+"""LangChain chat model (OpenAI or Gemini) and one-input Gemini embeddings.
 
 gemini-embedding-2 collapses every string in a single request into one vector.
 embed_documents therefore sends one text per API call.
@@ -17,8 +17,18 @@ class SingleInputEmbeddings(GoogleGenerativeAIEmbeddings):
         return super().embed_documents(list(texts), **kwargs)
 
 
-def build_chat(settings: Settings | None = None, *, temperature: float = 0) -> ChatGoogleGenerativeAI:
+def build_chat(settings: Settings | None = None, *, temperature: float = 0) -> Any:
     settings = settings or get_settings()
+    if settings.llm_provider == "openai":
+        from app.openai_chat import OpenAIResponsesChat
+
+        return OpenAIResponsesChat(
+            model_name=settings.openai_model,
+            api_key=settings.openai_api_key,
+            reasoning_effort=settings.openai_reasoning_effort or None,
+            max_output_tokens=2048,
+            request_timeout=settings.llm_timeout_seconds,
+        )
     return ChatGoogleGenerativeAI(
         model=settings.gemini_model,
         google_api_key=settings.gemini_api_key or None,

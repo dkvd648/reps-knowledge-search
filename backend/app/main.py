@@ -49,7 +49,7 @@ async def lifespan(app: FastAPI):
     await init_db()
     qdrant = QdrantStore(settings)
     await qdrant.ensure()
-    chat = build_chat(settings) if settings.gemini_api_key else None
+    chat = build_chat(settings) if settings.llm_ready() else None
     retriever = None
     sync_client = None
     if settings.gemini_api_key:

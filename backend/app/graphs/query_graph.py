@@ -1,6 +1,6 @@
 """Query graph.
 
-load_context -> (summarize_history?) -> jev_guard_route -> (gemini_fallback_route?)
+load_context -> (summarize_history?) -> jev_guard_route -> (llm_fallback_route?)
 -> retrieve -> rerank -> (summarize?) -> generate -> cite_and_verify -> suggest_actions
 
 Refusal and empty-retrieval paths leave the chain early.
@@ -46,7 +46,7 @@ NODE_NAMES = {
     "load_context",
     "summarize_history",
     "jev_guard_route",
-    "gemini_fallback_route",
+    "llm_fallback_route",
     "retrieve",
     "rerank",
     "summarize",
@@ -196,7 +196,7 @@ def build_query_graph(deps: Any, checkpointer=None):
             update["decision"] = decision.as_dict()
         return update
 
-    async def gemini_fallback_route(state: QueryState) -> dict:
+    async def llm_fallback_route(state: QueryState) -> dict:
         scope = scope_from_dict(state["scope"])
         try:
             decision = await decisions.assemble_phase(
@@ -497,7 +497,7 @@ def build_query_graph(deps: Any, checkpointer=None):
         if state.get("error"):
             return "fail"
         if state.get("needs_fallback"):
-            return "gemini_fallback_route"
+            return "llm_fallback_route"
         return _guard_target(state)
 
     def after_fallback(state: QueryState) -> str:
@@ -534,7 +534,7 @@ def build_query_graph(deps: Any, checkpointer=None):
     graph.add_node("load_context", load_context)
     graph.add_node("summarize_history", _summarize)
     graph.add_node("jev_guard_route", jev_guard_route)
-    graph.add_node("gemini_fallback_route", gemini_fallback_route)
+    graph.add_node("llm_fallback_route", llm_fallback_route)
     graph.add_node("retrieve", retrieve)
     graph.add_node("rerank", rerank)
     graph.add_node("summarize", _summarize)
@@ -549,9 +549,9 @@ def build_query_graph(deps: Any, checkpointer=None):
     graph.add_conditional_edges("load_context", after_load, ["summarize_history", "jev_guard_route"])
     graph.add_edge("summarize_history", "jev_guard_route")
     graph.add_conditional_edges(
-        "jev_guard_route", after_jev, ["gemini_fallback_route", "refuse", "retrieve", "fail"]
+        "jev_guard_route", after_jev, ["llm_fallback_route", "refuse", "retrieve", "fail"]
     )
-    graph.add_conditional_edges("gemini_fallback_route", after_fallback, ["refuse", "retrieve", "fail"])
+    graph.add_conditional_edges("llm_fallback_route", after_fallback, ["refuse", "retrieve", "fail"])
     graph.add_conditional_edges("retrieve", after_retrieve, ["no_results", "generate", "rerank", "fail"])
     graph.add_conditional_edges("rerank", after_rerank, ["summarize", "generate"])
     graph.add_edge("summarize", "generate")

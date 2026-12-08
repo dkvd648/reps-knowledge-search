@@ -1,4 +1,4 @@
-"""One fused Jev call per query. Low-confidence fields fall back to Gemini Flash.
+"""One fused Jev call per query. Low-confidence fields fall back to the text LLM.
 
 No keyword lists and no string matching. The model sees the user, their company,
 their assigned plays, and the plays in that company they are not assigned.
