@@ -14,7 +14,7 @@ langchain-google-genai==4.5.4
 # so CI and Docker install this package with --no-deps after the client.
 langchain-community==0.4.2
 langgraph==1.2.25
-langgraph-checkpoint-postgres==3.2.1
+langgraph-checkpoint-postgres==3.3.0
 psycopg[binary]==3.3.9
 cohere==7.3.2
 openai==3.66.0
