@@ -8,7 +8,7 @@ qdrant-client==1.20.0
 fastembed==0.9.1
 typesafe-sdk==0.7.6
 httpx==0.29.0
-langchain-core==1.9.2
+langchain-core==1.9.4
 langchain-google-genai==4.5.4
 # langchain-qdrant 1.2.0 declares qdrant-client<1.16. The Qdrant server is 1.20,
 # so CI and Docker install this package with --no-deps after the client.
