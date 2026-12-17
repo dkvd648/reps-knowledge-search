@@ -339,3 +339,21 @@ def _mount_files() -> None:
 
 
 _mount_files()
+
+
+def serve() -> None:
+    """Start the API. Used by `python main.py` and `python -m app.py`."""
+    import os
+    import sys
+
+    import uvicorn
+
+    # psycopg async rejects the Windows Proactor loop that uvicorn selects.
+    loop = "asyncio:SelectorEventLoop" if sys.platform == "win32" else "auto"
+    uvicorn.run(
+        "app.main:app",
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", "8000")),
+        access_log=False,
+        loop=loop,
+    )

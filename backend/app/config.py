@@ -8,6 +8,10 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+# Repo root, so `python main.py` from backend/ still reads the project .env and ./data.
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
 def normalize_database_url(url: str) -> str:
     """Accept postgres URLs from Supabase and local Postgres and force the asyncpg driver."""
     value = url.strip()
@@ -25,7 +29,11 @@ def normalize_database_url(url: str) -> str:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_file_encoding="utf-8")
+    model_config = SettingsConfigDict(
+        env_file=(str(_REPO_ROOT / ".env"), ".env"),
+        extra="ignore",
+        env_file_encoding="utf-8",
+    )
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.8-flash"
@@ -105,7 +113,10 @@ class Settings(BaseSettings):
 
     @property
     def data_path(self) -> Path:
-        return Path(self.data_dir).resolve()
+        path = Path(self.data_dir)
+        if not path.is_absolute():
+            path = _REPO_ROOT / path
+        return path.resolve()
 
     @property
     def database_path(self) -> Path:
